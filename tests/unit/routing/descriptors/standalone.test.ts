@@ -86,33 +86,31 @@ describe("descriptor routing", () => {
   });
 
   test("keys, trims, and selects cached pongs", () => {
-    const oldest = Buffer.from("oldest");
-    const newer = Buffer.from("newer");
-    const newest = Buffer.from("newest");
+    const entry = (
+      name: string,
+      at: number,
+      hops: number,
+      isNium = false,
+    ) => ({
+      payload: Buffer.from(name),
+      sourcePeerKey: "source",
+      at,
+      hops,
+      isNium,
+    });
     const entries = new Map([
-      [
-        "oldest",
-        { payload: oldest, at: 1, hops: 0, sourcePeerKey: "source" },
-      ],
-      [
-        "newer",
-        { payload: newer, at: 2, hops: 2, sourcePeerKey: "source" },
-      ],
-      [
-        "newest",
-        { payload: newest, at: 3, hops: 5, sourcePeerKey: "source" },
-      ],
+      ["oldest", entry("oldest", 1, 0, true)],
+      ["newer", entry("newer", 2, 2)],
+      ["newest", entry("newest", 3, 5)],
     ]);
 
     expect(pongCacheKey(Buffer.from("alpha"))).toMatch(/^[0-9a-f]{40}$/);
-    expect(overflowPongCacheKeys(entries.entries(), 2)).toEqual([
-      "oldest",
-    ]);
+    expect(overflowPongCacheKeys(entries.entries(), 2)).toEqual(["newer"]);
     expect(
       selectCachedPongs(entries.values(), 1, 3, "recipient", 7).map(
         (entry) => entry.payload.toString("utf8"),
       ),
-    ).toEqual(["newest", "newer"]);
+    ).toEqual(["oldest", "newest"]);
     expect(
       selectCachedPongs(entries.values(), 3, 3, "recipient", 7),
     ).toEqual([]);

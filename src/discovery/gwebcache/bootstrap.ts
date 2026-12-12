@@ -1,4 +1,5 @@
 import { addPeerCandidatesToKnownSet, normalizePeerCandidates } from "..";
+import { DEFAULT_VENDOR_CODE } from "../../const";
 import { accessCache, confirmCacheHost } from "./policy";
 import { describeUpdateError } from "./response";
 import {
@@ -154,12 +155,18 @@ async function connectBootstrapPeerSet(
 }
 
 function mergeBootstrapResponse(
-  result: BootstrapResult | GWebCacheHttpResponse,
+  result: GWebCacheHttpResponse,
   peers: Set<string>,
   caches: Set<string>,
   maxPeers: number,
   maxCaches: number,
 ): void {
+  // Seed the ordered set before filling remaining slots in response order.
+  for (const { peer, vendor } of result.hostEntries) {
+    if (peers.size >= maxPeers) break;
+    if (vendor?.split("/", 1)[0].toUpperCase() === DEFAULT_VENDOR_CODE)
+      peers.add(peer);
+  }
   for (const peer of result.peers) {
     if (peers.size >= maxPeers) break;
     peers.add(peer);
@@ -176,6 +183,7 @@ function buildBootstrapRequestOptions(
   return {
     mode: "get",
     spec: 2,
+    getVendors: true,
     network: options.network || "gnutella",
     client: options.client,
     version: options.version,

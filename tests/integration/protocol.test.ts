@@ -325,6 +325,9 @@ describe("Integration suite (0.6)", () => {
       expect(eventsOfType(A, "PONG").slice(receivedBefore)).toMatchObject([
         { ip: "127.0.0.1", port: B.advertisedPort },
       ]);
+      expect([...A.node.router.pongCache.values()]).toMatchObject([
+        { isNium: true, hops: 0 },
+      ]);
     });
   });
 

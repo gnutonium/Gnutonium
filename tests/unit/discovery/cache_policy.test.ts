@@ -41,6 +41,37 @@ function fixture() {
   };
 }
 
+test("bootstrap dials NIUM first before the cap and falls back in response order", async () => {
+  const result = await connectBootstrapPeers({
+    ...fixture().options,
+    peers: [],
+    maxBootstrapPeers: 4,
+    availableSlots: () => 1,
+    connectConcurrency: 1,
+    connectTimeoutMs: 50,
+    connectPeer: async () => {
+      throw new Error("offline");
+    },
+    fetchImpl: async (input) => {
+      expect(new URL(String(input)).searchParams.get("getvendors")).toBe(
+        "1",
+      );
+      return new Response(`I|pong|Cache|gnutella
+        H|44.0.0.1:6346|0
+        H|44.0.0.2:6346|0|||NIUMX
+        H|44.0.0.3:6346|0|||NIUM
+        H|44.0.0.4:6346|0|||TEST
+        H|44.0.0.5:6346|0|||nium/2.2`);
+    },
+  });
+  expect(result.attemptedPeers).toEqual([
+    "44.0.0.3:6346",
+    "44.0.0.5:6346",
+    "44.0.0.1:6346",
+    "44.0.0.2:6346",
+  ]);
+});
+
 test("per-cache cooldowns survive restart without locking out another cache", async () => {
   const f = fixture();
   const persisted: GWebCacheBootstrapState[] = [];

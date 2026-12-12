@@ -1,8 +1,9 @@
 import type { PeerConnection as Peer } from "../connections/types";
-import { TYPE } from "../const";
+import { APP_VERSION, DEFAULT_VENDOR_CODE, TYPE } from "../const";
 import { isAllowedPeerReferral } from "../discovery/addresses";
 import { ts } from "../shared";
 import { encodePong, parsePong } from "../wire/codec";
+import { encodeGgep, parseGgep } from "../wire/ggep";
 import type { DescriptorHeader } from "../wire/types";
 import {
   overflowPongCacheKeys,
@@ -24,6 +25,27 @@ function isProbe(hdr: Pick<DiscoveryHeader, "ttl" | "hops">): boolean {
 
 function isCrawler(hdr: Pick<DiscoveryHeader, "ttl" | "hops">): boolean {
   return hdr.ttl === 2 && hdr.hops === 0;
+}
+
+function pongVendor(vendorCode: string): Buffer {
+  const data = Buffer.alloc(5, " ");
+  data.write(vendorCode, 0, 4, "ascii");
+  const [major, minor] = APP_VERSION.split(".").map(Number);
+  data[4] = (Math.min(major, 15) << 4) | Math.min(minor, 15);
+  return encodeGgep([{ id: "VC", data }]);
+}
+
+function isNiumPong(ggep: Buffer): boolean {
+  try {
+    const vc = parseGgep(ggep).find((item) => item.id === "VC")?.data;
+    if (!vc || (vc.length !== 4 && vc.length !== 5)) return false;
+    return (
+      vc.toString("latin1", 0, 4).toUpperCase() === DEFAULT_VENDOR_CODE
+    );
+  } catch {
+    // A malformed optional extension still leaves a usable base pong.
+    return false;
+  }
 }
 
 /** Remember the return route, answer, and possibly relay a ping. */
@@ -75,7 +97,7 @@ export function onPong(
     !isAllowedPeerReferral(pong.ip, peer.socket.remoteAddress)
   )
     return;
-  router.cachePongPayload(peer, hdr.hops, payload);
+  router.cachePongPayload(peer, hdr.hops, payload, isNiumPong(pong.ggep));
   router.deps.discoveredPeer(pong.ip, pong.port);
   const decision = responseRouteDecision(
     router.pingRoutes.get(hdr.descriptorIdHex),
@@ -110,9 +132,11 @@ export function cachePongPayload(
   peer: Peer,
   hops: number,
   payload: Buffer,
+  isNium: boolean,
 ): void {
   router.pongCache.set(pongCacheKey(payload), {
     payload: Buffer.from(payload),
+    isNium,
     at: router.now(),
     hops,
     sourcePeerKey: peer.key,
@@ -132,11 +156,15 @@ export function respondPong(
   hdr: DiscoveryHeader,
 ): void {
   const ttl = pongReplyTtl(hdr.hops);
+  const config = router.config();
   const own = encodePong(
     router.deps.address.currentAdvertisedPort(),
     router.deps.address.currentAdvertisedHost(),
     router.deps.shares.list().length,
     router.deps.shares.totalSharedKBytes(),
+    config.enableGgep && peer.capabilities.supportsGgep
+      ? pongVendor(config.vendorCode)
+      : undefined,
   );
   router.deps.transport.sendToPeer(
     peer,
@@ -150,7 +178,7 @@ export function respondPong(
     hdr.ttl <= 1 ||
     isCrawler(hdr) ||
     router.deps.transport.nodeMode() === "leaf" ||
-    !router.config().enablePongCaching
+    !config.enablePongCaching
   )
     return;
   for (const entry of selectCachedPongs(
@@ -158,7 +186,7 @@ export function respondPong(
     1,
     10,
     peer.key,
-    Math.min(255, router.config().maxTtl),
+    Math.min(255, config.maxTtl),
   )) {
     router.deps.transport.sendToPeer(
       peer,

@@ -8,7 +8,7 @@ import {
   parseHeader,
   parsePong,
 } from "../../../src/wire/codec";
-import { encodeGgep } from "../../../src/wire/ggep";
+import { encodeGgep, parseGgep } from "../../../src/wire/ggep";
 import { makeNode, makePeer, MockSocket } from "../../helpers/protocol";
 
 function fixture(nodeMode: RuntimeConfig["nodeMode"] = "ultrapeer") {
@@ -64,11 +64,9 @@ function messages(peer: PeerConnection) {
   }));
 }
 
-function pong(port: number): Buffer {
-  return Buffer.concat([
-    encodePong(port, "127.0.0.1", 11, 51),
-    encodeGgep([{ id: "VC", data: Buffer.from("TEST") }]),
-  ]);
+function pong(port: number, vendor = "TEST"): Buffer {
+  const ggep = encodeGgep([{ id: "VC", data: Buffer.from(vendor) }]);
+  return encodePong(port, "127.0.0.1", 11, 51, ggep);
 }
 
 test.each(["leaf", "ultrapeer"] as const)(
@@ -100,26 +98,59 @@ test.each(["leaf", "ultrapeer"] as const)(
   },
 );
 
+test("self-pongs advertise the configured vendor to GGEP peers only", () => {
+  const { node, source, other, receive } = fixture();
+  node.updateRuntimeConfig({ vendorCode: "TEST" });
+  other.capabilities.supportsGgep = false;
+  for (const peer of [source, other]) receive(peer, TYPE.PING, 1, 0);
+  const [vc] = parseGgep(parsePong(messages(source)[0].payload).ggep);
+  expect(vc.id).toBe("VC");
+  expect(vc.data).toHaveLength(5);
+  expect(vc.data.toString("ascii", 0, 4)).toBe("TEST");
+  expect(messages(other)[0].payload).toHaveLength(14);
+});
+
 test("cached discovery replies retain distance and GGEP, exclude the source, and respect the reply budget", () => {
-  const { source, other, receive } = fixture();
+  const { source, other, receive, setTime } = fixture();
+  other.capabilities.userAgent = "Other/1.0";
+  const preferred = pong(6399, "NIUM");
+  receive(other, TYPE.PONG, 1, 2, preferred);
+  setTime(100);
   const cached = Array.from({ length: 12 }, (_, i) => pong(6400 + i));
   for (const payload of cached) receive(other, TYPE.PONG, 1, 2, payload);
-  receive(source, TYPE.PONG, 1, 0, pong(6500));
-  receive(other, TYPE.PONG, 1, 7, pong(6600));
+  receive(source, TYPE.PONG, 1, 0, pong(6500, "NIUM"));
+  receive(other, TYPE.PONG, 1, 7, pong(6600, "NIUM"));
   const guid = receive(source, TYPE.PING, 3, 1);
   const replies = messages(source);
   expect(replies).toHaveLength(10);
   expect(replies[0]!.hops).toBe(0);
   expect(parsePong(replies[0]!.payload).port).toBe(6346);
+  expect(replies.slice(1).map((reply) => reply.payload)).toEqual([
+    preferred,
+    ...cached.slice(0, 8),
+  ]);
   for (const reply of replies.slice(1)) {
     expect(reply.payloadType).toBe(TYPE.PONG);
     expect(reply.descriptorIdHex).toBe(guid);
     expect(reply.ttl).toBe(2);
     expect(reply.hops).toBe(3);
-    expect(cached.some((payload) => payload.equals(reply.payload))).toBe(
-      true,
-    );
   }
+});
+
+test("ordinary and malformed pongs stay usable when relayed by Gnutonium", () => {
+  const { node, other, receive } = fixture();
+  other.capabilities.userAgent = "Gnutonium/2.2";
+  const payloads = [
+    pong(6400),
+    encodePong(6401, "127.0.0.1", 0, 0),
+    pong(6402, "NIU"),
+    pong(6403, "NIUMXX"),
+    pong(6404, "NIUM").subarray(0, -1),
+  ];
+  for (const payload of payloads) receive(other, TYPE.PONG, 1, 2, payload);
+  expect([...node.router.pongCache.values()]).toMatchObject(
+    payloads.map((payload) => ({ payload, isNium: false })),
+  );
 });
 
 test("leaf nodes neither redistribute cached pongs nor relay return traffic", () => {

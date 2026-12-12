@@ -480,6 +480,17 @@ describe("protocol node", () => {
         );
         expect(raw.toLowerCase()).toContain("server: testservent\r\n");
 
+        listenPeer.capabilities.userAgent = "OtherGnutonium/1.0";
+        dialedPeer.capabilities.userAgent = "Gnutonium/2.2";
+        expect(node.connections.selectTryPeers(1)).toEqual([
+          "3.3.3.3:3456",
+        ]);
+        expect(node.connections.selectTryPeers(3)).toEqual([
+          "3.3.3.3:3456",
+          "2.2.2.2:2345",
+          "1.1.1.1:1234",
+        ]);
+
         node.connections.maybeAbsorbTryHeaders({
           "x-try": "4.4.4.4:4444, invalid, 2.2.2.2:2345",
           "x-try-ultrapeers": "5.5.5.5:5555",

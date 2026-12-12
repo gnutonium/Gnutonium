@@ -21,6 +21,7 @@ export type ResponseRouteDecision =
 
 export type PongCacheEntry = {
   payload: Buffer;
+  isNium: boolean;
   at: number;
   hops: number;
   sourcePeerKey: string;

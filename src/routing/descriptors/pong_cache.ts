@@ -6,15 +6,21 @@ export function pongCacheKey(payload: Buffer): string {
   return crypto.createHash("sha1").update(payload).digest("hex");
 }
 
-/** Select the oldest pong entries exceeding capacity. */
+type PongPriority = Pick<PongCacheEntry, "at" | "isNium">;
+
+function preferredFirst(a: PongPriority, b: PongPriority): number {
+  return Number(b.isNium) - Number(a.isNium) || b.at - a.at;
+}
+
+/** Evict ordinary pongs first, oldest within each group. */
 export function overflowPongCacheKeys(
-  entries: Iterable<[string, Pick<PongCacheEntry, "at">]>,
+  entries: Iterable<[string, PongPriority]>,
   maxSize: number,
 ): string[] {
   const all = [...entries];
   if (all.length <= maxSize) return [];
   return all
-    .sort((a, b) => a[1].at - b[1].at)
+    .sort((a, b) => preferredFirst(b[1], a[1]))
     .slice(0, all.length - maxSize)
     .map(([key]) => key);
 }
@@ -34,6 +40,6 @@ export function selectCachedPongs(
       (entry) =>
         entry.sourcePeerKey !== exceptPeerKey && entry.hops < maxHops,
     )
-    .sort((a, b) => b.at - a.at)
+    .sort(preferredFirst)
     .slice(0, available);
 }

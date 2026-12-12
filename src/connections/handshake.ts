@@ -38,7 +38,7 @@ import {
   type LocalHandshakePolicy,
 } from "./policy";
 import { shouldUpgradeSocketToTls } from "./tls";
-import type { ProbeCtx } from "./types";
+import type { PeerConnection, ProbeCtx } from "./types";
 
 /** Classify and negotiate an incoming socket. */
 export function handleProbe(
@@ -472,7 +472,13 @@ export function selectTryPeers(
     out.push(peer);
   };
 
-  for (const peer of connections.peers.values()) {
+  const isGnutonium = (peer: PeerConnection) =>
+    /^Gnutonium\//i.test(peer.capabilities.userAgent ?? "");
+  const connected = [...connections.peers.values()];
+  connected.sort(
+    (a, b) => Number(isGnutonium(b)) - Number(isGnutonium(a)),
+  );
+  for (const peer of connected) {
     if (peer.capabilities.listenIp) {
       push(
         normalizePeer(
