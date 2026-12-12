@@ -28,7 +28,7 @@ type ShareLibraryDependencies = {
 const defaultIo = {
   ensureDir,
   walk: walkFilesIter,
-  stat: fsp.stat,
+  stat: fsp.lstat,
   hash: sha1File,
   load: loadShareIndex,
   write: writeShareIndex,
@@ -185,6 +185,8 @@ export class ShareLibrary {
       if (!(await this.fileStillMatchesShare(pendingShare)))
         return "continue";
       const sha1 = await this.io.hash(pendingShare.abs);
+      if (!(await this.fileStillMatchesShare(pendingShare)))
+        return "continue";
       if (this.staleShareHashPass(generation)) return "stop";
       const current = this.currentIndexedShare(pendingShare);
       if (!current) return "continue";
@@ -229,7 +231,13 @@ export class ShareLibrary {
     const files: ShareCatalogFile[] = [];
     if (this.staleShareHashPass(generation)) return;
     for await (const abs of this.io.walk(downloadsDir)) {
-      const st = await this.io.stat(abs);
+      const st = await this.io
+        .stat(abs)
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return undefined;
+        });
+      if (!st?.isFile()) continue;
       const rel = path.relative(downloadsDir, abs).replace(/\\/g, "/");
       files.push({
         rel,

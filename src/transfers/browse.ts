@@ -2,19 +2,21 @@ import net from "node:net";
 import zlib from "node:zlib";
 import type { PeerConnection as Peer } from "../connections/types";
 import { DEFAULT_USER_AGENT, HEADER_LEN, TYPE } from "../const";
-import { errMsg, parsePeer } from "../shared";
+import { parsePeer } from "../shared";
 import { socketCanEnd } from "../transport/socket_utils";
 import { buildHeader, encodeQueryHit, parseHeader } from "../wire/codec";
-import { findHeaderEnd, hasToken } from "../wire/handshake";
+import { hasToken } from "../wire/handshake";
 import { parseHttpHeaders } from "../wire/http";
+import {
+  MAX_BROWSE_HOST_BODY_BYTES,
+  requestBrowseResponse,
+} from "./browse_response";
 import type { TransferService } from "./service";
 import type { ExistingGetRequest } from "./session_types";
 
 const BROWSE_HOST_ACCEPT = "application/x-gnutella-packets";
 const BROWSE_HOST_DESCRIPTOR_ID = Buffer.alloc(16, 0);
 const BROWSE_HOST_BATCH_SIZE = 16;
-// A browse response contains multiple packets, but must still have a finite budget.
-const MAX_BROWSE_HOST_BODY_BYTES = 16 * 1024 * 1024;
 const BROWSE_HOST_TIMEOUT_MESSAGE = "browse host timeout";
 
 type BrowseTarget = {
@@ -49,17 +51,6 @@ function buildBrowseHostResponse(
 
 function mediaTypeOf(value: string | undefined): string | undefined {
   return value?.split(";", 1)[0]?.trim().toLowerCase();
-}
-
-function parseContentLength(
-  headers: Record<string, string>,
-): number | undefined {
-  const raw = headers["content-length"];
-  if (!raw) return undefined;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < 0)
-    throw new Error(`invalid Content-Length ${JSON.stringify(raw)}`);
-  return parsed;
 }
 
 function peerAddressMatches(
@@ -178,7 +169,7 @@ function parseChunkSizeLine(
   size: number;
   nextOffset: number;
 } {
-  const lineEnd = body.indexOf(Buffer.from("\r\n"), offset);
+  const lineEnd = body.indexOf("\r\n", offset);
   if (lineEnd === -1) throw new Error("invalid chunked browse-host body");
   const rawSize = body
     .subarray(offset, lineEnd)
@@ -186,7 +177,7 @@ function parseChunkSizeLine(
     .split(";", 1)[0]
     ?.trim();
   const size = Number.parseInt(rawSize || "", 16);
-  if (!Number.isFinite(size) || size < 0)
+  if (!/^[0-9a-f]+$/i.test(rawSize) || !Number.isSafeInteger(size))
     throw new Error(
       `invalid browse-host chunk size ${JSON.stringify(rawSize)}`,
     );
@@ -200,17 +191,19 @@ function assertChunkTerminator(body: Buffer, offset: number): void {
 }
 
 function decodeChunkedBody(body: Buffer): Buffer {
-  const parts: Buffer[] = [];
+  // Compact the private response buffer without retaining an object per chunk.
+  let written = 0;
   let offset = 0;
 
   while (offset < body.length) {
     const parsed = parseChunkSizeLine(body, offset);
     const size = parsed.size;
     offset = parsed.nextOffset;
-    if (size === 0) return Buffer.concat(parts);
+    if (size === 0) return body.subarray(0, written);
     if (offset + size + 2 > body.length)
       throw new Error("truncated browse-host chunk");
-    parts.push(body.subarray(offset, offset + size));
+    body.copy(body, written, offset, offset + size);
+    written += size;
     offset += size;
     assertChunkTerminator(body, offset);
     offset += 2;
@@ -246,101 +239,6 @@ function decodeBrowseHostBody(
   });
 }
 
-async function readBrowseHostHttpResponse(
-  socket: net.Socket,
-): Promise<{ head: string; body: Buffer }> {
-  return await new Promise((resolve, reject) => {
-    let done = false;
-    let buf = Buffer.alloc(0);
-    let headerEnd = -1;
-    let expectedBodyBytes: number | undefined;
-
-    const cleanup = () => {
-      socket.off("data", onData);
-      socket.off("end", onEnd);
-      socket.off("close", onClose);
-      socket.off("error", onError);
-    };
-
-    const fail = (error: unknown) => {
-      if (done) return;
-      done = true;
-      cleanup();
-      reject(error instanceof Error ? error : new Error(errMsg(error)));
-    };
-
-    const finish = () => {
-      if (done) return;
-      done = true;
-      cleanup();
-      if (headerEnd === -1) {
-        reject(new Error("missing browse-host HTTP response headers"));
-        return;
-      }
-      const head = buf.subarray(0, headerEnd).toString("latin1");
-      const body = buf.subarray(headerEnd);
-      if (expectedBodyBytes != null && body.length < expectedBodyBytes) {
-        reject(new Error("incomplete browse-host HTTP response body"));
-        return;
-      }
-      resolve({
-        head,
-        body:
-          expectedBodyBytes == null
-            ? body
-            : body.subarray(0, expectedBodyBytes),
-      });
-    };
-
-    const maybeParseHeaders = () => {
-      if (headerEnd !== -1) return;
-      const cut = findHeaderEnd(buf.toString("latin1"));
-      if (cut === -1) return;
-      headerEnd = cut;
-      expectedBodyBytes = parseContentLength(
-        parseHttpHeaders(buf.subarray(0, cut).toString("latin1")),
-      );
-    };
-
-    const onData = (chunk: string | Buffer) => {
-      if (done) return;
-      buf = Buffer.concat([buf, Buffer.from(chunk)]);
-      maybeParseHeaders();
-      if (
-        headerEnd !== -1 &&
-        expectedBodyBytes != null &&
-        buf.length - headerEnd >= expectedBodyBytes
-      ) {
-        finish();
-      }
-    };
-
-    const onEnd = () => finish();
-    const onClose = () => {
-      if (done) return;
-      if (
-        headerEnd !== -1 &&
-        (expectedBodyBytes == null ||
-          buf.length - headerEnd >= expectedBodyBytes)
-      ) {
-        finish();
-        return;
-      }
-      fail(
-        new Error(
-          "browse-host connection closed before response completed",
-        ),
-      );
-    };
-    const onError = (error: unknown) => fail(error);
-
-    socket.on("data", onData);
-    socket.on("end", onEnd);
-    socket.on("close", onClose);
-    socket.on("error", onError);
-  });
-}
-
 function validateBrowseHostResponse(head: string): Record<string, string> {
   const first = head.replace(/\r\n/g, "\n").split("\n", 1)[0] || "";
   const status = Number(/^HTTP\/\d+\.\d+\s+(\d+)/i.exec(first)?.[1]);
@@ -360,27 +258,6 @@ function validateBrowseHostResponse(head: string): Record<string, string> {
     );
   }
   return headers;
-}
-
-async function connectBrowseHostSocket(
-  transfers: TransferService,
-  socket: net.Socket,
-  host: string,
-  port: number,
-): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const onError = (error: unknown) => {
-      socket.removeListener("connect", onConnect);
-      reject(error instanceof Error ? error : new Error(errMsg(error)));
-    };
-    const onConnect = () => {
-      socket.removeListener("error", onError);
-      socket.write(buildBrowseHostRequest(transfers, host, port));
-      resolve();
-    };
-    socket.once("error", onError);
-    socket.once("connect", onConnect);
-  });
 }
 
 function ingestBrowseHostBody(
@@ -443,16 +320,11 @@ export async function browsePeer(
   socket.setTimeout(transfers.config().downloadTimeoutMs, () =>
     socket.destroy(new Error(BROWSE_HOST_TIMEOUT_MESSAGE)),
   );
-  const responsePromise = readBrowseHostHttpResponse(socket);
-
   try {
-    await connectBrowseHostSocket(
-      transfers,
+    const { head, body } = await requestBrowseResponse(
       socket,
-      target.host,
-      target.port,
+      buildBrowseHostRequest(transfers, target.host, target.port),
     );
-    const { head, body } = await responsePromise;
     const headers = validateBrowseHostResponse(head);
 
     return ingestBrowseHostBody(
@@ -461,24 +333,21 @@ export async function browsePeer(
       decodeBrowseHostBody(headers, body),
       descriptorId,
     );
-  } catch (error) {
-    await responsePromise.catch(() => undefined);
-    throw error;
   } finally {
     if (socketCanEnd(socket)) socket.end();
+    socket.destroy();
   }
 }
 
 function buildBrowseHostBody(transfers: TransferService): Buffer {
   const packets: Buffer[] = [];
+  const shares = transfers.deps.shares.list();
   for (
     let offset = 0;
-    offset < transfers.deps.shares.list().length;
+    offset < shares.length;
     offset += BROWSE_HOST_BATCH_SIZE
   ) {
-    const batch = transfers.deps.shares
-      .list()
-      .slice(offset, offset + BROWSE_HOST_BATCH_SIZE);
+    const batch = shares.slice(offset, offset + BROWSE_HOST_BATCH_SIZE);
     const payload = encodeQueryHit(
       transfers.deps.address.currentAdvertisedPort(),
       transfers.deps.address.currentAdvertisedHost(),

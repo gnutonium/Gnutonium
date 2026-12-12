@@ -101,3 +101,15 @@ describe("untrusted transfer inputs", () => {
     });
   });
 });
+
+test("a resume cannot create a sparse file or overwrite a changed partial", async () => {
+  await withTempDir(async (dir) => {
+    const file = path.join(dir, "partial");
+    expect(() => openDownloadFile(file, 3)).toThrow("missing partial");
+    expect(await fsp.exists(file)).toBe(false);
+    await fsp.writeFile(file, "keep");
+    for (const start of [3, 5])
+      expect(() => openDownloadFile(file, start)).toThrow("size changed");
+    expect(await fsp.readFile(file, "utf8")).toBe("keep");
+  });
+});

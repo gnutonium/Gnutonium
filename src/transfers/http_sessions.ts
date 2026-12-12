@@ -1,7 +1,12 @@
 import type net from "node:net";
+import { MAX_HEADER_BYTES } from "../const";
 import { toBuffer } from "../shared";
 import { socketCanEnd } from "../transport/socket_utils";
-import { boundedHttpHeaderEnd, parseHttpHeaders } from "../wire/http";
+import {
+  boundedHttpHeaderEnd,
+  httpContentLength,
+  parseHttpHeaders,
+} from "../wire/http";
 import type { PendingTransfer, TransferService } from "./service";
 import type { HttpSession, HttpSessionRequest } from "./session_types";
 
@@ -40,6 +45,9 @@ export function startHttpSession(
 
   const onError = () => closeSession();
 
+  socket.setTimeout(transfers.config().downloadTimeoutMs, () =>
+    socket.destroy(),
+  );
   socket.on("data", onData);
   socket.on("close", closeSession);
   socket.on("end", closeSession);
@@ -53,7 +61,9 @@ export function pendingHttpSessionHeadEnd(
   _transfers: TransferService,
   session: HttpSession,
 ): number {
-  return boundedHttpHeaderEnd(session.buf.toString("latin1"));
+  return boundedHttpHeaderEnd(
+    session.buf.toString("latin1", 0, MAX_HEADER_BYTES),
+  );
 }
 
 /** Remove and return a complete buffered HTTP header. */
@@ -63,19 +73,16 @@ export function shiftHttpSessionHead(
 ): string | undefined {
   const cut = transfers.pendingHttpSessionHeadEnd(session);
   if (cut === -1) return undefined;
-  const raw = session.buf.toString("latin1");
-  const head = raw.slice(0, cut);
+  const head = session.buf.toString("latin1", 0, cut);
   session.buf = session.buf.subarray(cut);
   return head;
 }
 
 function httpRequestContentLength(head: string): number {
-  const raw = parseHttpHeaders(head)["content-length"];
-  if (!raw) return 0;
-  const length = Number(raw);
-  if (!Number.isInteger(length) || length < 0) {
-    throw new Error("invalid http content-length");
-  }
+  const headers = parseHttpHeaders(head);
+  if (headers["transfer-encoding"] !== undefined)
+    throw new Error("unsupported Transfer-Encoding");
+  const length = httpContentLength(headers) ?? 0;
   if (length > MAX_HTTP_REQUEST_BODY_BYTES) {
     throw new Error("http request body too large");
   }
@@ -89,8 +96,7 @@ export function shiftHttpSessionRequest(
 ): HttpSessionRequest | undefined {
   const cut = transfers.pendingHttpSessionHeadEnd(session);
   if (cut === -1) return undefined;
-  const raw = session.buf.toString("latin1");
-  const head = raw.slice(0, cut);
+  const head = session.buf.toString("latin1", 0, cut);
   const contentLength = httpRequestContentLength(head);
   if (session.buf.length < cut + contentLength) return undefined;
   const body = Buffer.from(session.buf.subarray(cut, cut + contentLength));
@@ -106,7 +112,12 @@ export async function processHttpSessionRequests(
 ): Promise<void> {
   while (!session.closed) {
     const queued = transfers.shiftHttpSessionRequest(session);
-    if (!queued) return;
+    if (!queued) {
+      session.socket.resume();
+      return;
+    }
+    // Keep pipelined input in the transport while the current file streams.
+    session.socket.pause();
     const keepAlive = await transfers.handleIncomingGet(
       session.socket,
       queued.head,
@@ -114,6 +125,7 @@ export async function processHttpSessionRequests(
     );
     if (keepAlive) continue;
     closeSession();
+    session.socket.resume();
     if (socketCanEnd(session.socket)) session.socket.end();
     return;
   }

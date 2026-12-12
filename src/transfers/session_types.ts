@@ -28,6 +28,7 @@ export type HttpDownloadState = Pick<
 > & {
   buf: Buffer;
   headerDone: boolean;
+  expectedSize?: number;
   remaining: number;
   ws: fs.WriteStream | null;
   finalStart: number;

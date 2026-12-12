@@ -1,4 +1,3 @@
-export { DEFAULT_QRP_ENTRY_BITS } from "./constants";
 export {
   initialRemoteQrpState,
   validateRemoteQrpPatchSequence,

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
+import packageInfo from "../../../package.json";
 import { TYPE } from "../../../src/const";
 import {
   buildUriResRequest,
@@ -354,7 +355,7 @@ describe("protocol node", () => {
         ]);
 
         expect(node.connections.baseHandshakeHeaders()).toMatchObject({
-          "user-agent": "Gnutonium/2.1.3",
+          "user-agent": `Gnutonium/${packageInfo.version}`,
           "x-ultrapeer": "False",
           "listen-ip": "7.7.7.7:7777",
           "x-max-ttl": "4",

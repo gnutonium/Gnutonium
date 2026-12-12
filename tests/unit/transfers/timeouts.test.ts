@@ -54,3 +54,42 @@ test("a successful connection removes its connect-timeout handler", async () => 
     expect(socket.destroyed).toBe(false);
   });
 });
+
+test("stopping the transfer owner rejects pending browse and download connects", async () => {
+  await withTempDir(async (dir) => {
+    const node = makeNode(path.join(dir, "config.json"), {
+      collaborators: {
+        netFactory: {
+          createConnection: () =>
+            new MockSocket() as unknown as net.Socket,
+        },
+      },
+    });
+    const connected = connectDownloadSocket(
+      node.transfers,
+      "127.0.0.1",
+      6346,
+      {},
+    );
+    const browse = node.transfers.browsePeer(
+      "9.8.7.6:6346",
+      Buffer.alloc(16),
+    );
+    const results = Promise.allSettled([connected, browse]);
+    node.transfers.stop();
+    expect(await results).toMatchObject([
+      {
+        status: "rejected",
+        reason: expect.objectContaining({
+          message: expect.stringContaining("socket closed"),
+        }),
+      },
+      {
+        status: "rejected",
+        reason: expect.objectContaining({
+          message: expect.stringContaining("connection closed"),
+        }),
+      },
+    ]);
+  });
+});

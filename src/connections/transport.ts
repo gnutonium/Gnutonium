@@ -58,6 +58,8 @@ export function attachPeer(
   });
   connections.sessions.set(key, session);
   session.start(initialBuf);
+  // A coalesced first descriptor can synchronously drop this peer.
+  if (!connections.sessions.has(key)) return peer;
 
   connections.deps.discovery.rememberPeerAddresses(peer);
   connections.deps.discovery.refreshGWebCacheReport();

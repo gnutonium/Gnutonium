@@ -81,3 +81,31 @@ test("oversized final headers cannot bypass the initial handshake limit", async 
     await node.stop();
   }
 });
+
+test("an invalid first packet coalesced with the handshake leaves no startup timers", async () => {
+  const timers = new ManualTimers();
+  const node = makeNode("/tmp/probe-first-packet-test/config.json", {
+    runtimeConfig: { enableTls: false, enableCompression: false },
+    collaborators: { scheduler: timers.scheduler },
+  });
+  const socket = new MockSocket();
+  try {
+    node.connections.handleProbe(socket as never);
+    socket.emit(
+      "data",
+      "GNUTELLA CONNECT/0.6\r\nX-Ultrapeer: true\r\n\r\n",
+    );
+    socket.emit(
+      "data",
+      Buffer.concat([
+        Buffer.from("GNUTELLA/0.6 200 OK\r\n\r\n"),
+        Buffer.alloc(23, 255),
+      ]),
+    );
+    expect(socket.destroyed).toBe(true);
+    expect(node.getPeers()).toHaveLength(0);
+    expect(timers.pending.size).toBe(0);
+  } finally {
+    await node.stop();
+  }
+});

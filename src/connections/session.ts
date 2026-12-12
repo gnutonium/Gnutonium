@@ -95,8 +95,14 @@ export class PeerSession {
   private readonly onData = (chunk: string | Buffer): void => {
     if (this.closed) return;
     const data = toBuffer(chunk);
-    if (this.peer.inflater) this.peer.inflater.write(data);
-    else this.feedDecoded(data);
+    const { inflater, socket } = this.peer;
+    if (!inflater) return this.feedDecoded(data);
+    if (!inflater.write(data)) {
+      socket.pause();
+      inflater.once("drain", () => {
+        if (!this.closed) socket.resume();
+      });
+    }
   };
 
   private readonly onClose = (): void => this.close("socket closed");

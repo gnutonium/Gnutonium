@@ -75,6 +75,18 @@ export class MockSocket extends EventEmitter {
     return this;
   }
 
+  paused = false;
+
+  pause(): this {
+    this.paused = true;
+    return this;
+  }
+
+  resume(): this {
+    this.paused = false;
+    return this;
+  }
+
   /** Record bytes written by the code under test. */
   write(chunk: string | Uint8Array<ArrayBufferLike>): boolean {
     this.writes.push(Buffer.from(chunk));

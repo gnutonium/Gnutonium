@@ -22,40 +22,47 @@ test("parses an independently recorded GTK TLS/compression response", async () =
   expect(parsed.headers["x-degree"]).toBe("46");
 });
 
-test("ingests GTK's recorded compressed, chunked browse response", async () => {
-  await withFakeNet(async () => {
-    await withTempDir(async (dir) => {
-      const response = await fs.readFile(
-        path.join(fixtures, "browse-response.bin"),
-      );
-      const server = net.createServer((socket) => {
-        socket.once("data", () => socket.end(response));
-      });
-      await new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", resolve);
-      });
-      const address = server.address() as net.AddressInfo;
-      const node = makeNode(path.join(dir, "config.json"), {
-        runtimeConfig: { listenHost: "127.0.0.1" },
-      });
-      try {
-        const count = await node.browsePeer(`127.0.0.1:${address.port}`);
-        expect(count.resultCount).toBe(1);
-        expect(node.getResults(count.id)[0]).toMatchObject({
-          fileName: "gtk-interop-sample.txt",
-          fileSize: 184320,
-          vendorCode: "GTKG",
-        });
-        expect(node.getResults(count.id)[0]?.sha1Urn).toMatch(
-          /^urn:sha1:/,
+test.each([false, true])(
+  "ingests GTK's compressed, chunked browse response with fragmentation=%s",
+  async (fragmented) => {
+    await withFakeNet(async () => {
+      await withTempDir(async (dir) => {
+        const response = await fs.readFile(
+          path.join(fixtures, "browse-response.bin"),
         );
-      } finally {
-        await node.stop();
-      }
+        const server = net.createServer((socket) => {
+          socket.once("data", () => {
+            if (!fragmented) return socket.end(response);
+            for (const byte of response) socket.write(Buffer.from([byte]));
+            socket.end();
+          });
+        });
+        await new Promise<void>((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(0, "127.0.0.1", resolve);
+        });
+        const address = server.address() as net.AddressInfo;
+        const node = makeNode(path.join(dir, "config.json"), {
+          runtimeConfig: { listenHost: "127.0.0.1" },
+        });
+        try {
+          const count = await node.browsePeer(`127.0.0.1:${address.port}`);
+          expect(count.resultCount).toBe(1);
+          expect(node.getResults(count.id)[0]).toMatchObject({
+            fileName: "gtk-interop-sample.txt",
+            fileSize: 184320,
+            vendorCode: "GTKG",
+          });
+          expect(node.getResults(count.id)[0]?.sha1Urn).toMatch(
+            /^urn:sha1:/,
+          );
+        } finally {
+          await node.stop();
+        }
+      });
     });
-  });
-});
+  },
+);
 
 test("GTK Node header identifies the listening endpoint for inbound browsing", async () => {
   const raw = await fs.readFile(

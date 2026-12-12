@@ -18,6 +18,7 @@ function sameFile(before: fs.Stats, after: fs.Stats): boolean {
 export function openDownloadFile(filePath: string, start: number): number {
   const entry = fs.lstatSync(filePath, { throwIfNoEntry: false });
   if (entry) assertDownloadFile(entry);
+  else if (start !== 0) throw new Error("missing partial download");
   const flags =
     fs.constants.O_RDWR |
     fs.constants.O_NOFOLLOW |
@@ -31,6 +32,8 @@ export function openDownloadFile(filePath: string, start: number): number {
       throw new Error("download destination changed while opening");
     }
     if (start === 0) fs.ftruncateSync(fd, 0);
+    else if (opened.size !== start)
+      throw new Error("partial download size changed");
     return fd;
   } catch (error) {
     fs.closeSync(fd);

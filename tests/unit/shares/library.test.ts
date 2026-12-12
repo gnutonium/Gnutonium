@@ -184,3 +184,42 @@ for (const stop of [false, true]) {
     expect(events).toHaveLength(stop ? 0 : 2);
   });
 }
+
+test("a change during hashing leaves the share pending for the next scan", async () => {
+  await withTempDir(async (dir) => {
+    await writeShare(dir);
+    const library = new ShareLibrary(dependencies(dir), {
+      hash: async () => {
+        await writeShare(dir, "alpha.txt", "changed contents");
+        return Buffer.alloc(20, 3);
+      },
+    });
+    await library.refreshShares();
+    await library.shareHashTask;
+    expect(library.sharesByUrn.size).toBe(0);
+    expect(
+      (await loadShareIndex(dir)).get("alpha.txt")?.sha1Urn,
+    ).toBeUndefined();
+  });
+});
+
+test("scanning skips files that disappear or become symlinks before stat", async () => {
+  await withTempDir(async (dir) => {
+    await writeShare(dir);
+    const library = new ShareLibrary(dependencies(dir), {
+      walk: async function* (root) {
+        const file = path.join(root, "alpha.txt");
+        yield path.join(root, "missing.txt");
+        const link = path.join(root, "link");
+        await fs.symlink(file, link);
+        yield link;
+        yield file;
+      },
+    });
+    await library.refreshShares();
+    await library.shareHashTask;
+    expect(library.list().map((share) => share.name)).toEqual([
+      "alpha.txt",
+    ]);
+  });
+});

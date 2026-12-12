@@ -154,3 +154,49 @@ test("malicious HTTP responses cannot overwrite linked destinations or buffer un
 function rootPath(value: string): string {
   return path.resolve(value);
 }
+
+test.each([
+  ["200 OK", "Content-Length: 5", "size changed"],
+  [
+    "206 Partial Content",
+    "Content-Length: 2\r\nContent-Range: bytes 3-4/5",
+    "size changed",
+  ],
+  [
+    "206 Partial Content",
+    "Content-Length: 2\r\nContent-Range: bytes 3-4/*",
+    "exceeds expected size",
+  ],
+])(
+  "invalid %s lengths preserve the partial file before body data arrives: %s",
+  async (status, headers, error) => {
+    await withTempDir(async (dir) => {
+      const node = makeNode(path.join(dir, "config.json"));
+      const dest = path.join(dir, "partial");
+      await fs.writeFile(dest, "abc");
+      try {
+        await withServer(
+          (socket) =>
+            socket.once("data", () =>
+              socket.end(`HTTP/1.1 ${status}\r\n${headers}\r\n\r\n`),
+            ),
+          async (port) => {
+            await expect(
+              node.transfers.directDownloadViaRequest(
+                "127.0.0.1",
+                port,
+                "GET /file HTTP/1.1\r\nRange: bytes=3-\r\n\r\n",
+                dest,
+                3,
+                { expectedSize: 4 },
+              ),
+            ).rejects.toThrow(error);
+            expect(await fs.readFile(dest, "utf8")).toBe("abc");
+          },
+        );
+      } finally {
+        await node.stop();
+      }
+    });
+  },
+);

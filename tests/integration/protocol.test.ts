@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import packageInfo from "../../package.json";
 import { TYPE } from "../../src/const";
 import { defaultDoc, loadDoc, writeDoc } from "../../src/protocol";
 import { QrpTable } from "../../src/routing/qrp";
@@ -578,7 +579,9 @@ describe("Integration suite (0.6)", () => {
         `GET /get/${resumeShare!.index}/${resumeShare!.name}/ HTTP/1.0\r\nConnection: close\r\nRange: bytes=7-\r\n\r\n`,
       );
       expect(ranged).toContain("HTTP/1.0 206 Partial Content\r\n");
-      expect(ranged).toContain("Server: Gnutonium/2.1.3\r\n");
+      expect(ranged).toContain(
+        `Server: Gnutonium/${packageInfo.version}\r\n`,
+      );
       expect(ranged).toContain("Content-Length: 6\r\n");
       expect(ranged).toContain("Content-Range: bytes 7-12/13\r\n");
       expect(ranged.endsWith("from-b")).toBe(true);
@@ -894,6 +897,20 @@ describe("Integration suite (0.6)", () => {
           ).toBeGreaterThan(cQueryEventsBefore);
           expect(eventsOfType(leafA, "QUERY_RECEIVED")).toHaveLength(
             aQueryEventsBefore,
+          );
+
+          const oversizedReset = Buffer.from([0, 0, 0, 0, 128, 7]);
+          leafA.node.connections.sendToPeer(
+            leafConnection,
+            TYPE.ROUTE_TABLE_UPDATE,
+            Buffer.alloc(16, 17),
+            1,
+            0,
+            oversizedReset,
+          );
+          await waitFor(
+            () => remoteLeaf.closingAfterBye === true,
+            "ultrapeer to reject an excessive QRP reset",
           );
         } finally {
           await Promise.allSettled([

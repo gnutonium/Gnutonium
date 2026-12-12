@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import packageInfo from "../../../package.json";
 import { scan } from "../../../src/cli/tokens";
 import { detectLocalAdvertisedIpv4 } from "../../../src/config/document";
 import type { Peer } from "../../../src/connections/types";
@@ -550,7 +551,7 @@ describe("protocol config and public helpers", () => {
     expect(
       buildGetRequest(12, "dir#/file name.txt", 128, "1.2.3.4", 6346),
     ).toBe(
-      "GET /get/12/dir%23/file%20name.txt HTTP/1.1\r\nUser-Agent: Gnutonium/2.1.3\r\nHost: 1.2.3.4:6346\r\nConnection: Keep-Alive\r\nRange: bytes=128-\r\n\r\n",
+      `GET /get/12/dir%23/file%20name.txt HTTP/1.1\r\nUser-Agent: Gnutonium/${packageInfo.version}\r\nHost: 1.2.3.4:6346\r\nConnection: Keep-Alive\r\nRange: bytes=128-\r\n\r\n`,
     );
 
     expect(

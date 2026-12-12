@@ -10,6 +10,9 @@ import type {
   RemoteQrpState,
 } from "./types";
 
+// Each slot occupies one byte after unpacking, regardless of the wire width.
+const MAX_REMOTE_QRP_SLOTS = 16 * 1024 * 1024;
+
 /** Create empty remote QRP state. */
 export function initialRemoteQrpState(): RemoteQrpState {
   return {
@@ -42,7 +45,10 @@ export function validateRemoteQrpPatchSequence(
 export function validateRemoteQrpReset(
   msg: QrpResetMessage,
 ): string | undefined {
-  if (!isPowerOfTwo(msg.tableLength))
+  if (
+    !isPowerOfTwo(msg.tableLength) ||
+    msg.tableLength > MAX_REMOTE_QRP_SLOTS
+  )
     return `Invalid QRP table length ${msg.tableLength}`;
   if (msg.infinity < 1) return `Invalid QRP infinity ${msg.infinity}`;
   return undefined;

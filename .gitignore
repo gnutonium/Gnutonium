@@ -4,7 +4,8 @@ node_modules/
 /incomplete/
 /shared/
 /gnutella.json
-/gnutonium.log
+*.[Ll][Oo][Gg]
+*.[Ll][Oo][Gg].*
 /downloads.json
 /share-index.json
 .codex

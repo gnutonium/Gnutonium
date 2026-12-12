@@ -62,3 +62,23 @@ describe("download response ranges", () => {
     ).toEqual({ remaining: 10, finalStart: 0 });
   });
 });
+
+test.each([
+  "Content-Length: 3",
+  "content-RANGE: bytes 4-7/11",
+  "Transfer-Encoding: chunked",
+  "Transfer-Encoding: ",
+])("rejects ambiguous download framing with %s", (extra) => {
+  expect(() =>
+    parseHttpDownloadHeader(header("bytes 4-7/10") + extra + "\r\n", 4),
+  ).toThrow();
+});
+
+test("allows identical repeated lengths", () => {
+  expect(
+    parseHttpDownloadHeader(
+      header("bytes 4-7/10") + "Content-Length: 4\r\n",
+      4,
+    ).remaining,
+  ).toBe(4);
+});

@@ -45,3 +45,27 @@ test("retries data arriving while an incomplete request's drain is still busy", 
     }
   });
 });
+
+test.each([
+  "Content-Length: 1e1",
+  "Content-Length: 0x10",
+  "Content-length: 4\r\nContent-Length: 0",
+  "Transfer-Encoding: chunked",
+])(
+  "closes malformed request framing before processing a pipeline: %s",
+  async (header) => {
+    await withTempDir(async (dir) => {
+      const node = makeNode(path.join(dir, "config.json"));
+      const socket = new MockSocket();
+      node.transfers.startHttpSession(
+        socket as never,
+        `GET / HTTP/1.1\r\n${header}\r\n\r\n`,
+        Buffer.from("GET / HTTP/1.1\r\n\r\n"),
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(socket.destroyed).toBe(true);
+      expect(socket.writes).toHaveLength(0);
+      await node.stop();
+    });
+  },
+);

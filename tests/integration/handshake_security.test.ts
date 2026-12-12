@@ -153,3 +153,26 @@ test.each([false, true])(
     });
   },
 );
+
+test("an incomplete HTTP request body expires after handoff from the probe", async () => {
+  await withTempDir(async (dir) => {
+    const node = makeNode(path.join(dir, "config.json"), {
+      runtimeConfig: { downloadTimeoutMs: 100 },
+    });
+    const server = net.createServer((socket) =>
+      node.connections.handleProbe(socket),
+    );
+    try {
+      const port = await listen(server);
+      expect(
+        await probe(
+          port,
+          "GET /missing HTTP/1.1\r\nContent-Length: 4\r\n\r\na",
+        ),
+      ).toBe("");
+    } finally {
+      await node.stop();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

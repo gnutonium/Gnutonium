@@ -64,7 +64,7 @@ export async function fulfillPush(
   };
   const onConnect = () => {
     socket.write(
-      `GIV ${share.index}:${transfers.deps.serventId.toString("hex")}/${share.name}\n\n`,
+      `GIV ${share.index}:${transfers.deps.serventId.toString("hex")}/${share.name.replace(/[\r\n]/g, "_")}\n\n`,
     );
   };
   const onData = (chunk: string | Buffer) => {
@@ -84,10 +84,6 @@ export async function fulfillPush(
     }
   };
   socket.setNoDelay(true);
-  // Keep the upload's idle timeout after the absolute header deadline is released.
-  socket.setTimeout(transfers.config().downloadTimeoutMs, () =>
-    socket.destroy(),
-  );
   socket.once("connect", onConnect);
   socket.on("data", onData);
   socket.once("close", cleanup);

@@ -2,10 +2,11 @@ import type { PeerConnection as Peer } from "../connections/types";
 import { errMsg } from "../shared";
 import { parseRouteTableUpdate } from "../wire/codec";
 import {
-  DEFAULT_QRP_ENTRY_BITS,
+  initialRemoteQrpState,
   QrpTable,
   validateRemoteQrpPatchSequence,
   validateRemoteQrpReset,
+  type RemoteQrpState,
 } from "./qrp";
 import { sendPublishedQrpToMeshPeers } from "./queries";
 import type { MessageRouter } from "./router";
@@ -15,8 +16,45 @@ function rejectQrpUpdate(
   peer: Peer,
   reason: string,
 ): void {
+  router.peerState(peer).qrp.parts.clear();
   if (peer.capabilities.supportsBye) router.sendBye(peer, 413, reason);
   else peer.socket.end();
+}
+
+function patchFits(
+  state: RemoteQrpState,
+  bits: number,
+  bytes: number,
+): boolean {
+  // Allow zlib overhead and padding, but bound the entire sequence before copying.
+  const limit = Math.ceil((state.tableSize * bits) / 8) + 64 * 1024;
+  for (const part of state.parts.values()) bytes += part.length;
+  return bytes <= limit;
+}
+
+function applyUpdate(
+  state: RemoteQrpState,
+  msg: ReturnType<typeof parseRouteTableUpdate>,
+): string | undefined {
+  if (msg.variant === "reset") {
+    const rejection = validateRemoteQrpReset(msg);
+    if (rejection) return rejection;
+    Object.assign(state, initialRemoteQrpState(), {
+      resetSeen: true,
+      tableSize: msg.tableLength,
+      infinity: msg.infinity,
+    });
+    return;
+  }
+  const rejection = validateRemoteQrpPatchSequence(state, msg);
+  if (rejection) return rejection;
+  if (!patchFits(state, msg.entryBits, msg.data.length))
+    return "QRP patch too large";
+  state.seqSize = msg.seqSize;
+  state.compressor = msg.compressor;
+  state.entryBits = msg.entryBits;
+  state.parts.set(msg.seqNo, Buffer.from(msg.data));
+  return QrpTable.applyPatch(state);
 }
 
 /** Validate and apply a peer's QRP reset or patch. */
@@ -25,45 +63,18 @@ export function onRouteTableUpdate(
   peer: Peer,
   payload: Buffer,
 ): void {
-  let msg: ReturnType<typeof parseRouteTableUpdate>;
+  const state = router.peerState(peer).qrp;
+  let rejection: string | undefined;
   try {
-    msg = parseRouteTableUpdate(payload);
+    rejection = applyUpdate(state, parseRouteTableUpdate(payload));
   } catch (error) {
-    rejectQrpUpdate(router, peer, errMsg(error));
-    return;
+    rejection = errMsg(error);
   }
-  if (msg.variant === "reset") {
-    const rejection = validateRemoteQrpReset(msg);
-    if (rejection) {
-      rejectQrpUpdate(router, peer, rejection);
-      return;
-    }
-    router.peerState(peer).qrp.resetSeen = true;
-    router.peerState(peer).qrp.tableSize = msg.tableLength;
-    router.peerState(peer).qrp.infinity = msg.infinity;
-    router.peerState(peer).qrp.entryBits = DEFAULT_QRP_ENTRY_BITS;
-    router.peerState(peer).qrp.table = null;
-    router.peerState(peer).qrp.seqSize = 0;
-    router.peerState(peer).qrp.parts.clear();
-    return;
-  }
-  const rejection = validateRemoteQrpPatchSequence(
-    router.peerState(peer).qrp,
-    msg,
-  );
   if (rejection) {
     rejectQrpUpdate(router, peer, rejection);
     return;
   }
-  router.peerState(peer).qrp.seqSize = msg.seqSize;
-  router.peerState(peer).qrp.compressor = msg.compressor;
-  router.peerState(peer).qrp.entryBits = msg.entryBits;
-  router.peerState(peer).qrp.parts.set(msg.seqNo, Buffer.from(msg.data));
-  const applyRejection = QrpTable.applyPatch(router.peerState(peer).qrp);
-  if (applyRejection) {
-    rejectQrpUpdate(router, peer, applyRejection);
-    return;
-  }
-  if (router.peerState(peer).qrp.table && peer.role === "leaf")
+  // During an incremental update the previous table is still present.
+  if (!state.seqSize && state.table && peer.role === "leaf")
     sendPublishedQrpToMeshPeers(router);
 }

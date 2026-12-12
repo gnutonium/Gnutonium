@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import net from "node:net";
 import path from "node:path";
+import packageInfo from "../../../package.json";
 import { TYPE } from "../../../src/const";
 import {
   buildHeader,
@@ -146,7 +147,7 @@ describe("browse host", () => {
       expect(response).toBe(
         [
           "HTTP/1.0 200 OK",
-          "Server: Gnutonium/2.1.3",
+          `Server: Gnutonium/${packageInfo.version}`,
           "Content-Type: application/x-gnutella-packets",
           "X-Features: browse/1.0",
           "Connection: close",
@@ -186,7 +187,9 @@ describe("browse host", () => {
       );
 
       expect(head).toContain("HTTP/1.1 200 OK\r\n");
-      expect(head).toContain("Server: Gnutonium/2.1.3\r\n");
+      expect(head).toContain(
+        `Server: Gnutonium/${packageInfo.version}\r\n`,
+      );
       expect(queryHit.vendorCode).toBe("NIUM");
       expect(descriptor).toMatchObject({
         payloadType: TYPE.QUERY_HIT,
@@ -466,4 +469,33 @@ describe("browse host", () => {
       true,
     );
   });
+});
+
+test.each([
+  ["Content-Length: junk", "invalid Content-Length"],
+  ["Content-Length: 0.5", "invalid Content-Length"],
+  ["Content-Length: 16777217", "browse-host body too large"],
+  [
+    "Content-Length: 3\r\nContent-Length: 0",
+    "conflicting HTTP content-length",
+  ],
+])(
+  "rejects malformed or excessive browse headers: %s",
+  async (header, message) => {
+    await expectBrowseFailure(
+      browseResponse(["HTTP/1.1 200 OK", header]),
+      message,
+    );
+  },
+);
+
+test("bounds both incomplete browse headers and close-delimited bodies", async () => {
+  await expectBrowseFailure(Buffer.alloc(65536, 65), "headers too large");
+  await expectBrowseFailure(
+    browseResponse(
+      ["HTTP/1.1 200 OK"],
+      Buffer.alloc(16 * 1024 * 1024 + 1),
+    ),
+    "browse-host body too large",
+  );
 });

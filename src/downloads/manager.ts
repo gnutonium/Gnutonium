@@ -602,6 +602,7 @@ export class DownloadManager {
   ): Promise<DownloadTransferMode> {
     const hit = hitFromSource(source);
     const options: TransferOptions = {
+      expectedSize: job.fileSize || undefined,
       signal,
       onProgress: ({ bytesCompleted }) => {
         job.bytesCompleted = bytesCompleted;

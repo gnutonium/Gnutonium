@@ -112,7 +112,7 @@ test.each(["oversized", "trickle", "complete"])(
     });
     node.shareLibrary.sharesByIndex.set(
       1,
-      makeShare(1, "/tmp/share.txt", "share.txt"),
+      makeShare(1, "/tmp/share.txt", "share\r\nname.txt"),
     );
     try {
       await node.transfers.fulfillPush({
@@ -124,7 +124,9 @@ test.each(["oversized", "trickle", "complete"])(
         ggep: Buffer.alloc(0),
       });
       socket.emit("connect");
-      expect(socket.writes[0]!.toString()).toContain("GIV 1:");
+      expect(socket.writes[0]!.toString()).toBe(
+        `GIV 1:${node.getServentIdHex()}/share__name.txt\n\n`,
+      );
       socket.emit("data", "GET /missing HTTP/1.1\r\nX-Padding: ");
       if (scenario === "oversized") {
         socket.emit("data", Buffer.alloc(MAX_HEADER_BYTES, 65));

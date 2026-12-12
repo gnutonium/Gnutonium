@@ -55,10 +55,11 @@ export async function writeShareIndex(
   dataDir: string,
   entries: Map<string, ShareIndexEntry>,
 ): Promise<void> {
-  await ensureDir(dataDir);
   const file = shareIndexPath(dataDir);
   const manifest = serializeShareCatalogManifest(entries);
+  // Enter the queue before the first await so a later save cannot overtake us.
   await queueShareIndexWrite(file, async () => {
+    await ensureDir(dataDir);
     const tmp = shareIndexTmpPath(file);
     try {
       await fsp.writeFile(tmp, JSON.stringify(manifest, null, 2));

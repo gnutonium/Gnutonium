@@ -1,4 +1,8 @@
-import { parseHttpHeaders } from "../wire/http";
+import {
+  httpByteCount,
+  httpContentLength,
+  parseHttpHeaders,
+} from "../wire/http";
 import type { HttpDownloadRange } from "./types";
 
 type HttpDownloadHeader = {
@@ -8,24 +12,16 @@ type HttpDownloadHeader = {
   connectionClose?: true;
 };
 
-function byteCount(value: string, label: string): number {
-  const number = Number(value);
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(number)) {
-    throw new Error(`invalid ${label}`);
-  }
-  return number;
-}
-
 function parseRange(
   value: string,
   requestedStart: number,
 ): HttpDownloadRange {
   const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(value);
   if (!match) throw new Error("invalid Content-Range");
-  const start = byteCount(match[1], "range start");
-  const end = byteCount(match[2], "range end");
+  const start = httpByteCount(match[1], "range start");
+  const end = httpByteCount(match[2], "range end");
   const total =
-    match[3] === "*" ? undefined : byteCount(match[3], "range total");
+    match[3] === "*" ? undefined : httpByteCount(match[3], "range total");
   if (
     start !== requestedStart ||
     end < start ||
@@ -43,7 +39,9 @@ function responseStatus(head: string): {
   version: string;
   status: number;
 } {
-  const match = /^HTTP\/(\d+\.\d+)\s+(\d+)/i.exec(head);
+  const match = /^HTTP\/(\d+\.\d+)[ \t]+(\d{3})(?=[ \t\r\n]|$)/i.exec(
+    head,
+  );
   if (!match) throw new Error("invalid HTTP response");
   const status = Number(match[2]);
   if (status !== 200 && status !== 206) {
@@ -53,13 +51,14 @@ function responseStatus(head: string): {
 }
 
 function contentLength(headers: Record<string, string>): number {
-  if (headers["transfer-encoding"]) {
+  if (headers["transfer-encoding"] !== undefined) {
     throw new Error("unsupported Transfer-Encoding");
   }
-  if (headers["content-length"] === undefined) {
+  const length = httpContentLength(headers);
+  if (length === undefined) {
     throw new Error("missing Content-length");
   }
-  return byteCount(headers["content-length"], "Content-Length");
+  return length;
 }
 
 function closesConnection(version: string, connection = ""): boolean {

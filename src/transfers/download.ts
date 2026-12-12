@@ -3,7 +3,7 @@ import fsp from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { directDownloadAttempts, type DirectDownloadAttempt } from ".";
-import { ensureDir, errMsg, fileExists } from "../shared";
+import { ensureDir, errMsg, fileExists, toBuffer } from "../shared";
 import type { SearchHit } from "../types";
 import {
   buildGetRequest,
@@ -18,6 +18,7 @@ import { readHttpDownloadSource } from "./http_download_reader";
 import {
   connectDownloadSocket,
   downloadHttpSession,
+  responseTotal,
 } from "./http_download_session";
 import type { PendingTransfer, TransferService } from "./service";
 import type { HttpDownloadState } from "./session_types";
@@ -35,7 +36,10 @@ function downloadOptions(
   hit: SearchHit,
   options: TransferOptions = {},
 ): TransferOptions {
-  return { ...options, expectedSize: hit.fileSize || undefined };
+  return {
+    ...options,
+    expectedSize: options.expectedSize ?? (hit.fileSize || undefined),
+  };
 }
 
 async function existingDownloadBytes(destPath: string): Promise<number> {
@@ -87,6 +91,9 @@ export async function handleIncomingGiv(
     socket.destroy();
     return;
   }
+  // The peer may disconnect while the partial file is being inspected.
+  const onError = () => socket.destroy();
+  socket.on("error", onError);
   try {
     const result = await transfers.downloadOverSocket(
       socket,
@@ -98,6 +105,9 @@ export async function handleIncomingGiv(
     pending.resolve(result);
   } catch (error) {
     pending.reject(error);
+  } finally {
+    socket.off("error", onError);
+    socket.destroy();
   }
 }
 
@@ -112,6 +122,8 @@ export async function downloadOverSocket(
 ): Promise<HttpDownloadResult> {
   throwIfAborted(options.signal);
   const existing = await existingDownloadBytes(destPath);
+  if (socket.destroyed || socket.readableEnded)
+    throw new Error("push socket closed");
   return await downloadHttpSession({
     transfers,
     socket,
@@ -217,11 +229,16 @@ export function initializeHttpDownloadState(
   const cut = boundedHttpHeaderEnd(raw);
   if (cut === -1) return;
 
-  state.headerDone = true;
   const parsed = parseHttpDownloadHeader(
     raw.slice(0, cut),
     requestedStart,
   );
+  // Verify the entire response before a 200 can truncate a partial file.
+  responseTotal(
+    { range: parsed.range, bytes: parsed.finalStart + parsed.remaining },
+    state.expectedSize,
+  );
+  state.headerDone = true;
   state.remaining = parsed.remaining;
   state.finalStart = parsed.finalStart;
   state.range = parsed.range;
@@ -258,7 +275,7 @@ export function consumeHttpDownloadChunk(
   onWriteError: (error: Error) => void,
   chunk: Buffer,
 ): void {
-  state.buf = Buffer.concat([state.buf, chunk]);
+  state.buf = state.buf.length ? Buffer.concat([state.buf, chunk]) : chunk;
   if (!state.headerDone) {
     transfers.initializeHttpDownloadState(
       state,
@@ -281,8 +298,7 @@ export async function readHttpDownload(
 ): Promise<HttpDownloadResult> {
   return await readHttpDownloadSource({
     attach: ({ onChunk, onEnd, onError, onTimeout }) => {
-      const onData = (chunk: string | Buffer) =>
-        onChunk(Buffer.from(chunk));
+      const onData = (chunk: string | Buffer) => onChunk(toBuffer(chunk));
       socket.on("error", onError);
       socket.on("data", onData);
       socket.on("end", onEnd);
@@ -307,6 +323,10 @@ export async function readHttpDownload(
         onWriteError,
         chunk,
       );
+      if (state.remaining && state.ws?.writableNeedDrain) {
+        socket.pause();
+        state.ws.once("drain", () => socket.resume());
+      }
       if (wasReadingHeaders && state.headerDone) {
         socket.setTimeout(transfers.config().downloadIdleTimeoutMs);
       }
@@ -357,12 +377,13 @@ export async function sendPush(
     removePending();
     pendingEntry?.reject(abortError());
   };
-  if (options.signal?.aborted) onAbort();
-  else options.signal?.addEventListener("abort", onAbort, { once: true });
-  send();
+  options.signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    throwIfAborted(options.signal);
+    send();
     return await pending;
   } finally {
+    removePending();
     options.signal?.removeEventListener("abort", onAbort);
   }
 }

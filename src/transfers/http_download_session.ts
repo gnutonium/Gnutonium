@@ -14,8 +14,8 @@ type DownloadSession = {
   options: TransferOptions;
 };
 
-function responseTotal(
-  result: HttpDownloadResult,
+export function responseTotal(
+  result: Pick<HttpDownloadResult, "range" | "bytes">,
   expected?: number,
 ): number {
   const total = result.range
@@ -61,14 +61,15 @@ export async function downloadHttpSession({
   try {
     for (;;) {
       if (options.signal?.aborted) throw new Error("download aborted");
+      const message = request(start);
       const pending = transfers.readHttpDownload(
         socket,
         destPath,
         label,
         start,
-        options,
+        { ...options, expectedSize: total },
       );
-      socket.write(request(start));
+      socket.write(message);
       const result = await pending;
       total = responseTotal(result, total);
       if (result.bytes === total) return result;
@@ -114,6 +115,7 @@ export async function connectDownloadSocket(
     const cleanup = () => {
       socket.off("timeout", onTimeout);
       socket.setTimeout(0);
+      socket.off("close", onClose);
       socket.off("connect", onConnect);
       socket.off("error", onError);
       options.signal?.removeEventListener("abort", onAbort);
@@ -127,6 +129,9 @@ export async function connectDownloadSocket(
       socket.destroy();
       reject(error);
     };
+    const onClose = () =>
+      onError(new Error("socket closed during download connect"));
+    socket.once("close", onClose);
     const onAbort = () => onError(new Error("download aborted"));
     socket.once("connect", onConnect);
     socket.once("error", onError);

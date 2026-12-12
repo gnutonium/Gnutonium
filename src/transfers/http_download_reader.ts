@@ -70,6 +70,7 @@ export async function readHttpDownloadSource({
     const state: HttpDownloadState = {
       buf: Buffer.alloc(0),
       headerDone: false,
+      expectedSize: options?.expectedSize,
       remaining: 0,
       ws: null,
       finalStart: requestedStart,
@@ -89,14 +90,14 @@ export async function readHttpDownloadSource({
             onWriteError,
             chunk,
           );
+          if (state.headerDone) {
+            options?.onProgress?.({
+              bytesCompleted: state.finalStart + state.bodyBytes,
+            });
+          }
         } catch (error) {
           fail(error);
           return;
-        }
-        if (state.headerDone) {
-          options?.onProgress?.({
-            bytesCompleted: state.finalStart + state.bodyBytes,
-          });
         }
         if (state.headerDone && state.remaining === 0) finish();
       },
