@@ -13,6 +13,8 @@ You can use it as a standalone TUI application or embed it into a Bun applicatio
 
 It is compatible with major clients like GTK-Gnutella, Phex, Shareaza, Limewire and others.
 
+Shared ZIP archives can be found by the names and paths of files inside them. A matching search result downloads the whole ZIP archive.
+
 ## Prebuilt Binaries
 
 - Windows: [64 Bit](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-windows-x64.exe), [Baseline\*](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-windows-x64-baseline.exe)

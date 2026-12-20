@@ -1,4 +1,4 @@
-import { DEFAULT_USER_AGENT, DEFAULT_VENDOR_CODE } from "../../const";
+import { APP_VERSION, DEFAULT_VENDOR_CODE } from "../../const";
 import {
   isRoutableIpv4,
   normalizePeer,
@@ -70,8 +70,8 @@ export function sanitizeClient(value: string | undefined): string {
 
 /** Normalize the client version or use its default. */
 export function sanitizeVersion(value: string | undefined): string {
-  const version = String(value || DEFAULT_USER_AGENT).trim();
-  return version || DEFAULT_USER_AGENT;
+  const version = String(value || APP_VERSION).trim();
+  return version || APP_VERSION;
 }
 
 /** Normalize a supported GWebCache network name. */

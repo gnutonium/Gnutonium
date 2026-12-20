@@ -626,6 +626,32 @@ describe("protocol node", () => {
     });
   });
 
+  test("a full ultrapeer advertises its role in the outbound final refusal", async () => {
+    await withTempDir(async (dir) => {
+      const socket = new MockSocket();
+      const node = makeNode(path.join(dir, "protocol.json"), {
+        runtimeConfig: { nodeMode: "ultrapeer", maxLeafConnections: 1 },
+        collaborators: {
+          netFactory: {
+            createConnection: () => socket as unknown as net.Socket,
+          },
+        },
+      });
+      const leaf = makePeer();
+      node.connections.peers.set(leaf.key, leaf);
+      const dial = node.connections.connectPeer06("127.0.0.1", 6346);
+      socket.emit("connect");
+      socket.emit(
+        "data",
+        "GNUTELLA/0.6 200 OK\r\nX-Ultrapeer: False\r\n\r\n",
+      );
+      await expect(dial).rejects.toThrow("Too many leaf connections");
+      expect(socket.writes.at(-1)?.toString("latin1")).toBe(
+        "GNUTELLA/0.6 503 Too many leaf connections (1 max)\r\nX-Ultrapeer: True\r\n\r\n",
+      );
+    });
+  });
+
   test("rejects unexpected outbound handshake responses while absorbing X-Try peers", async () => {
     await withTempDir(async (dir) => {
       await withMockNetworkInterfaces(async () => {
@@ -770,6 +796,7 @@ describe("protocol node", () => {
         "latin1",
       );
       expect(rejection).toContain("GNUTELLA/0.6 503 Shielded leaf node");
+      expect(rejection).not.toContain("X-Ultrapeer:");
       expect(leafRejectSocket.ended).toBe(true);
 
       expect(probeMessages).toEqual([

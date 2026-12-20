@@ -7,6 +7,7 @@ import {
   trimPeerState,
 } from "../config";
 import {
+  APP_VERSION,
   BOOTSTRAP_CONNECT_CONCURRENCY,
   BOOTSTRAP_CONNECT_TIMEOUT_DIVISOR,
   MAX_PEER_AGE_SEC,
@@ -39,7 +40,6 @@ type DiscoveryConfig = Pick<
   | "peerSeenThresholdSec"
   | "gwebCaches"
   | "vendorCode"
-  | "userAgent"
   | "maxLeafConnections"
   | "connectTimeoutMs"
 >;
@@ -247,7 +247,7 @@ export class PeerDiscovery {
 
     await this.deps.reportSelfToGWebCaches({
       client: this.deps.config().vendorCode,
-      version: this.deps.config().userAgent,
+      version: APP_VERSION,
       ip: normalizePeer(host, port),
       uptimeSec: Math.max(
         0,
@@ -318,7 +318,7 @@ export class PeerDiscovery {
     await this.deps.connectBootstrapPeers({
       peers,
       client: c.vendorCode,
-      version: c.userAgent,
+      version: APP_VERSION,
       connectTimeoutMs: bootstrapTimeoutMs,
       connectConcurrency: BOOTSTRAP_CONNECT_CONCURRENCY,
       availableSlots: () =>

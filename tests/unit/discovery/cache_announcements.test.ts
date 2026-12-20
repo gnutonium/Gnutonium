@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
+import { APP_VERSION } from "../../../src/const";
 import { CacheAnnouncements } from "../../../src/discovery/gwebcache/announcements";
 import { makeNode, makePeer, withTempDir } from "../../helpers/protocol";
 
@@ -126,8 +127,9 @@ test.each([
             clearTimeout: () => {},
           },
           bootstrapClient: {
-            reportSelfToGWebCaches: async () => {
+            reportSelfToGWebCaches: async (options) => {
               calls++;
+              expect(options.version).toBe(APP_VERSION);
               return {
                 attemptedCaches: [],
                 reportedCaches: [],

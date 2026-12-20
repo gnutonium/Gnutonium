@@ -7,20 +7,22 @@ import {
   type ShareCatalogFile,
   type ShareCatalogHash,
 } from ".";
+import { tokenizeKeywords } from "../routing/qrp";
 import { ensureDir, walkFilesIter } from "../shared";
 import type { QueryDescriptor, ShareFile } from "../types";
 import { sha1ToUrn } from "../wire/content_urn";
 import { sha1File } from "./hash_file";
-import { matchQuery } from "./query_matching";
+import { matchQuery, type ShareSearchName } from "./query_matching";
 import {
   loadShareIndex,
   writeShareIndex,
   type ShareIndexEntry,
 } from "./store";
+import { readZipMemberNames } from "./zip_index";
 
 type ShareLibraryDependencies = {
   paths: () => { dataDir: string; downloadsDir: string };
-  onCatalog: (shares: ShareFile[]) => void;
+  onCatalog: (sources: Pick<ShareFile, "keywords">[]) => void;
   onRefresh: (count: number, totalKBytes: number) => void;
   onError: (operation: "SAVE" | "SHARE_RESCAN", error: unknown) => void;
 };
@@ -39,6 +41,7 @@ export class ShareLibrary {
   shares: ShareFile[] = [];
   sharesByIndex = new Map<number, ShareFile>();
   sharesByUrn = new Map<string, ShareFile>();
+  private zipMembersByPath = new Map<string, ShareSearchName[]>();
   private shareIndexEntries = new Map<string, ShareIndexEntry>();
   private shareIndexLoad: Promise<void> | undefined;
   private shareRefreshGeneration = 0;
@@ -75,7 +78,9 @@ export class ShareLibrary {
 
   /** Return local shares matching a query. */
   matches(query: QueryDescriptor): ShareFile[] {
-    return this.shares.filter((share) => matchQuery(query, share));
+    return this.shares.filter((share) =>
+      matchQuery(query, share, this.zipMembersByPath.get(share.abs)),
+    );
   }
 
   /** Stop refresh work and invalidate pending hash passes. */
@@ -94,7 +99,10 @@ export class ShareLibrary {
         share.sha1Urn ? [[share.sha1Urn.toLowerCase(), share]] : [],
       ),
     );
-    this.deps.onCatalog(shares);
+    this.deps.onCatalog([
+      ...shares,
+      ...[...this.zipMembersByPath.values()].flat(),
+    ]);
   }
 
   /** Save cached share metadata and hashes. */
@@ -221,16 +229,11 @@ export class ShareLibrary {
     }
   }
 
-  /** Rescan shared files and refresh the published catalog. */
-  async refreshShares(): Promise<void> {
-    if (this.stopped) return;
-    const generation = ++this.shareRefreshGeneration;
-    await this.loadShareIndexOnce();
-    await this.io.ensureDir(this.deps.paths().downloadsDir);
-    const downloadsDir = this.deps.paths().downloadsDir;
+  private async scanShares(downloadsDir: string, generation: number) {
     const files: ShareCatalogFile[] = [];
-    if (this.staleShareHashPass(generation)) return;
+    const zipMembersByPath = new Map<string, ShareSearchName[]>();
     for await (const abs of this.io.walk(downloadsDir)) {
+      if (this.staleShareHashPass(generation)) break;
       const st = await this.io
         .stat(abs)
         .catch((error: NodeJS.ErrnoException) => {
@@ -239,16 +242,45 @@ export class ShareLibrary {
         });
       if (!st?.isFile()) continue;
       const rel = path.relative(downloadsDir, abs).replace(/\\/g, "/");
-      files.push({
+      const file = {
         rel,
         abs,
         size: st.size,
         mtimeMs: st.mtimeMs,
-      });
+      };
+      files.push(file);
+      if (path.extname(abs).toLowerCase() === ".zip") {
+        const names = await readZipMemberNames(file, downloadsDir);
+        if (names.length) {
+          zipMembersByPath.set(
+            abs,
+            names.map((name) => ({
+              name: path.posix.basename(name),
+              keywords: tokenizeKeywords(name),
+            })),
+          );
+        }
+      }
     }
+    return { files, zipMembersByPath };
+  }
+
+  /** Rescan shared files and refresh the published catalog. */
+  async refreshShares(): Promise<void> {
+    if (this.stopped) return;
+    const generation = ++this.shareRefreshGeneration;
+    await this.loadShareIndexOnce();
+    const downloadsDir = this.deps.paths().downloadsDir;
+    await this.io.ensureDir(downloadsDir);
+    if (this.staleShareHashPass(generation)) return;
+    const { files, zipMembersByPath } = await this.scanShares(
+      downloadsDir,
+      generation,
+    );
     if (this.staleShareHashPass(generation)) return;
     const catalog = buildShareCatalog(files, this.shareIndexEntries);
     this.shareIndexEntries = catalog.entries;
+    this.zipMembersByPath = zipMembersByPath;
     this.rebuildShareState(catalog.shares);
     this.deps.onRefresh(this.shares.length, this.totalSharedKBytes());
     this.persistShareIndexLater();

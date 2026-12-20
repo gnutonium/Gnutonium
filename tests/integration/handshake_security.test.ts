@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import net from "node:net";
 import path from "node:path";
 import { MAX_HEADER_BYTES } from "../../src/const";
-import { makeNode, makeShare, withTempDir } from "../helpers/protocol";
+import {
+  makeNode,
+  makePeer,
+  makeShare,
+  withTempDir,
+} from "../helpers/protocol";
 
 async function listen(server: net.Server): Promise<number> {
   await new Promise<void>((resolve, reject) => {
@@ -45,6 +50,48 @@ async function probe(
     socket.destroy();
   }
 }
+
+test.each(["leaf", "ultrapeer"] as const)(
+  "a full ultrapeer identifies itself when rejecting a TCP connection (role=%s)",
+  async (role) => {
+    await withTempDir(async (dir) => {
+      const node = makeNode(path.join(dir, "config.json"), {
+        runtimeConfig: {
+          nodeMode: "ultrapeer",
+          maxLeafConnections: 1,
+          maxUltrapeerConnections: 1,
+        },
+      });
+      const peer = makePeer();
+      peer.role = role;
+      peer.capabilities.isUltrapeer = role === "ultrapeer";
+      node.connections.peers.set(peer.key, peer);
+      const server = net.createServer((socket) =>
+        node.connections.handleProbe(socket),
+      );
+      try {
+        const response = await probe(
+          await listen(server),
+          `GNUTELLA CONNECT/0.6\r\nX-Ultrapeer: ${role === "leaf" ? "False" : "True"}\r\n\r\n`,
+        );
+        expect(response).toStartWith(
+          `GNUTELLA/0.6 503 Too many ${role} connections (1 max)\r\n`,
+        );
+        expect(response).toContain("\r\nX-Ultrapeer: True\r\n");
+        expect(response).toContain("\r\nRemote-IP: 127.0.0.1\r\n");
+        expect(response).toContain(
+          `\r\nX-Try-Ultrapeers: ${peer.key}\r\n`,
+        );
+      } finally {
+        node.connections.peers.delete(peer.key);
+        await node.stop();
+        await new Promise<void>((resolve) =>
+          server.close(() => resolve()),
+        );
+      }
+    });
+  },
+);
 
 test.each([
   ["GNUTELLA CONNECT/0.6\r\nX-Padding: ", false],

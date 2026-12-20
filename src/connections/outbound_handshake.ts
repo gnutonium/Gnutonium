@@ -19,6 +19,7 @@ import {
   emitHandshakeBlock,
   emitHandshakeDebug,
 } from "./handshake_logging";
+import { buildCapacityRejectHeaders } from "./policy";
 import { shouldUpgradeSocketToTls } from "./tls";
 
 type OutboundHandshakeResult = {
@@ -129,7 +130,7 @@ export async function connectPeer06(
           socket.write(
             buildHandshakeBlock(
               `GNUTELLA/0.6 ${acceptance.code} ${acceptance.reason}`,
-              {},
+              buildCapacityRejectHeaders(connections.nodeMode()),
             ),
           );
           fail(

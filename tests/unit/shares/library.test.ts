@@ -3,8 +3,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ShareLibrary } from "../../../src/shares/library";
 import { loadShareIndex } from "../../../src/shares/store";
+import { encodeQuery, parseQuery } from "../../../src/wire/codec";
 import { sha1ToUrn } from "../../../src/wire/content_urn";
 import { withTempDir } from "../../helpers/protocol";
+import { zipFixture } from "../../helpers/zip";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -35,7 +37,7 @@ function dependencies(dir: string, events: string[] = []) {
 async function writeShare(
   dir: string,
   name = "alpha.txt",
-  content = "hello",
+  content: string | Buffer = "hello",
 ) {
   const shareDir = path.join(dir, "shares");
   await fs.mkdir(shareDir, { recursive: true });
@@ -43,6 +45,43 @@ async function writeShare(
 }
 
 describe("share library owner", () => {
+  test("matches one ZIP member at a time and drops stale names on rescan", async () => {
+    await withTempDir(async (dir) => {
+      const library = new ShareLibrary(dependencies(dir));
+      const archive = zipFixture(
+        [
+          "manuals/café.pdf",
+          Buffer.from("photos/bern\x82.png", "latin1"),
+          "empty-directory/",
+        ],
+        true,
+      );
+      await writeShare(dir, "collection.ZIP", archive);
+      await library.refreshShares();
+      await library.shareHashTask;
+      const [share] = library.list();
+      expect(share?.sha1Urn).toBeDefined();
+      const find = (search: string, urns: string[] = []) =>
+        library.matches(parseQuery(encodeQuery(search, { urns })));
+
+      expect(find("manuals cafe")).toEqual([share]);
+      expect(find("photos berne")).toEqual([share]);
+      expect(find("manuals berne")).toEqual([]);
+      expect(find("empty-directory")).toEqual([]);
+      expect(find("hiddenpayload")).toEqual([]);
+      expect(find("cafe", [share!.sha1Urn!])).toEqual([share]);
+      expect(find("cafe", [sha1ToUrn(Buffer.alloc(20))])).toEqual([]);
+
+      await writeShare(dir, "collection.ZIP", archive.subarray(0, -1));
+      await library.refreshShares();
+      await library.shareHashTask;
+      expect(find("cafe")).toEqual([]);
+      expect(find("collection").map((share) => share.name)).toEqual([
+        "collection.ZIP",
+      ]);
+    });
+  });
+
   test("publishes before hashing and reuses persisted hashes and indexes", async () => {
     await withTempDir(async (dir) => {
       await writeShare(dir);

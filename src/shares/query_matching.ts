@@ -1,10 +1,26 @@
 import { tokenizeKeywords } from "../routing/qrp";
 import type { QueryDescriptor, ShareFile } from "../types";
 
+export type ShareSearchName = Pick<ShareFile, "name" | "keywords">;
+
+function matchSearch(
+  entry: ShareSearchName,
+  term: string,
+  keywords: string[],
+): boolean {
+  const name = entry.name.toLowerCase();
+  if (!keywords.length) return name.includes(term);
+  return keywords.every(
+    (keyword) =>
+      entry.keywords.includes(keyword) || name.includes(keyword),
+  );
+}
+
 /** Match a share against query keywords and content URNs. */
 export function matchQuery(
   q: QueryDescriptor,
-  share: Pick<ShareFile, "name" | "sha1Urn" | "keywords">,
+  share: ShareSearchName & Pick<ShareFile, "sha1Urn">,
+  memberNames: ShareSearchName[] = [],
 ): boolean {
   if (q.urns.length) {
     if (!share.sha1Urn) return false;
@@ -13,11 +29,10 @@ export function matchQuery(
   }
   const term = q.search.trim();
   if (!term) return q.urns.length > 0;
-  const kws = tokenizeKeywords(term);
-  if (!kws.length)
-    return share.name.toLowerCase().includes(term.toLowerCase());
-  const shareKw = new Set(share.keywords);
-  return kws.every(
-    (kw) => shareKw.has(kw) || share.name.toLowerCase().includes(kw),
+  const keywords = tokenizeKeywords(term);
+  const search = term.toLowerCase();
+  return (
+    matchSearch(share, search, keywords) ||
+    memberNames.some((member) => matchSearch(member, search, keywords))
   );
 }

@@ -11,6 +11,7 @@ import { sleep } from "../../src/shared";
 import type { GnutellaEvent, RuntimeConfig } from "../../src/types";
 import { withFakeNet } from "../helpers/fake_net";
 import { TestServent as GnutellaServent } from "../helpers/servent";
+import { zipFixture } from "../helpers/zip";
 
 async function withTempDir<T>(
   fn: (dir: string) => Promise<T>,
@@ -817,11 +818,13 @@ describe("Integration suite (0.6)", () => {
           await leafA.node.router.sendQrpTable(leafConnection);
           expect(sentQrpCount()).toBe(initialCount);
 
-          await writeShare(leafA, "uniquealpha.txt", "alpha");
+          const zip = zipFixture(["manuals/uniquealpha.txt"]);
+          const zipPath = path.join(leafA.downloadsDir, "collection.zip");
+          await fs.writeFile(zipPath, zip);
           await leafA.node.refreshShares();
           await waitFor(
             () => QrpTable.matchesRemote(remoteQrp(), "uniquealpha"),
-            "new file to appear in the remote QRP table",
+            "ZIP member to appear in the remote QRP table",
           );
           await leafA.node.router.sendQrpTable(leafConnection);
           expect(sentQrpCount()).toBe(initialCount + 2);
@@ -829,9 +832,29 @@ describe("Integration suite (0.6)", () => {
           await leafA.node.router.sendQrpTable(leafConnection);
           expect(sentQrpCount()).toBe(initialCount + 2);
 
-          await fs.unlink(
-            path.join(leafA.downloadsDir, "uniquealpha.txt"),
+          const zipSearch = leafC.node.sendQuery(
+            "manuals uniquealpha",
+            2,
+          )!.id;
+          await waitFor(
+            () => newResults(leafC, zipSearch).length > 0,
+            "leaf C to receive a ZIP hit by member name through the ultrapeer",
           );
+          const [zipHit] = newResults(leafC, zipSearch);
+          expect(zipHit).toMatchObject({
+            fileName: "collection.zip",
+            fileSize: zip.length,
+            remotePort: leafAPort,
+          });
+          const response = await readSocketResponse(
+            leafAPort,
+            `GET /get/${zipHit!.fileIndex}/collection.zip HTTP/1.1\r\nConnection: close\r\n\r\n`,
+          );
+          expect(response.startsWith("HTTP/1.1 200 OK")).toBe(true);
+          const body = response.slice(response.indexOf("\r\n\r\n") + 4);
+          expect(body).toBe(zip.toString("latin1"));
+
+          await fs.unlink(zipPath);
           await leafA.node.refreshShares();
           await waitFor(
             () =>

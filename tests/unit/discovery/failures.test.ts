@@ -25,7 +25,6 @@ function discovery(
         peerSeenThresholdSec: 60,
         gwebCaches: createCacheState(["http://cache.test/"]),
         vendorCode: "TEST",
-        userAgent: "Test/1.0",
         maxLeafConnections: 4,
         connectTimeoutMs: 100,
       }),

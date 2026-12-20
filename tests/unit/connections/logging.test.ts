@@ -57,7 +57,9 @@ describe("protocol node connection logging", () => {
 
   test("rejects and blocks inbound foxy clients", async () => {
     await withTempDir(async (dir) => {
-      const node = makeNode(path.join(dir, "protocol.json"));
+      const node = makeNode(path.join(dir, "protocol.json"), {
+        runtimeConfig: { nodeMode: "ultrapeer" },
+      });
       const probeMessages: string[] = [];
       const debugEvents: Array<{ phase: string; message: string }> = [];
 
@@ -81,9 +83,9 @@ describe("protocol node connection logging", () => {
           "GNUTELLA CONNECT/0.6\r\nUser-Agent: Foxy/1.0\r\n\r\n",
         );
 
-        expect(Buffer.concat(socket.writes).toString("latin1")).toContain(
-          "GNUTELLA/0.6 503 Blocked client\r\n",
-        );
+        const response = Buffer.concat(socket.writes).toString("latin1");
+        expect(response).toContain("GNUTELLA/0.6 503 Blocked client\r\n");
+        expect(response).not.toContain("X-Ultrapeer:");
         expect(node.getBlockedIps()).toEqual(["9.8.7.6"]);
         expect(probeMessages).toEqual([
           'blocked client signature="Foxy/1.0" ip=9.8.7.6',

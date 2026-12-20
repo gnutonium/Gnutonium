@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import {
+  APP_VERSION,
   BOOTSTRAP_CONNECT_CONCURRENCY,
   BOOTSTRAP_CONNECT_TIMEOUT_DIVISOR,
   GWEBCACHE_REPORT_DELAY_SEC,
@@ -287,6 +288,9 @@ describe("protocol node", () => {
         await node.discovery.connectKnownPeers();
 
         expect(fetchCalls).toHaveLength(1);
+        expect(new URL(fetchCalls[0]).searchParams.get("version")).toBe(
+          APP_VERSION,
+        );
         expect(dialed).toEqual([
           "1.1.1.1:1111:2500",
           "66.132.55.12:6346:2500",

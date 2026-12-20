@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { APP_VERSION, DEFAULT_USER_AGENT } from "../../../src/const";
 import {
   describeHttpError,
   describeUpdateError,
@@ -177,8 +178,14 @@ describe("gwebcache client", () => {
 
   test("fetches and parses a gwebcache response", async () => {
     const seen: string[] = [];
-    const fetchImpl = async (input: string | URL | Request) => {
+    const fetchImpl = async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
       seen.push(String(input));
+      expect(new Headers(init?.headers).get("User-Agent")).toBe(
+        DEFAULT_USER_AGENT,
+      );
       return new Response(
         "I|pong|ExampleCache 2.0|gnutella\nH|66.132.55.12:6346|5\n",
         { status: 200, statusText: "OK" },
@@ -195,6 +202,7 @@ describe("gwebcache client", () => {
     expect(result.status).toBe(200);
     expect(result.peers).toEqual(["66.132.55.12:6346"]);
     expect(new URL(seen[0]).searchParams.get("get")).toBe("1");
+    expect(new URL(seen[0]).searchParams.get("version")).toBe(APP_VERSION);
   });
 
   test("propagates external aborts and request timeouts", async () => {

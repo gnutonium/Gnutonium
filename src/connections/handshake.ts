@@ -31,6 +31,7 @@ import {
 } from "./handshake_logging";
 import {
   buildBaseHandshakeHeaders,
+  buildCapacityRejectHeaders,
   buildPeerCapabilities,
   buildClientFinalHeaders as buildPolicyClientFinalHeaders,
   buildServerHandshakeHeaders as buildPolicyServerHandshakeHeaders,
@@ -222,7 +223,12 @@ export function handleInbound06Probe(
   const requestedRole = connections.classifyPeerRole(requestedCaps);
   const acceptance = connections.canAcceptPeerRole(requestedRole);
   if (!acceptance.ok) {
-    connections.reject06(ctx.socket, acceptance.code, acceptance.reason);
+    connections.reject06(
+      ctx.socket,
+      acceptance.code,
+      acceptance.reason,
+      buildCapacityRejectHeaders(connections.nodeMode()),
+    );
     ctx.mode = "done";
     clearProbeListeners(ctx);
     return;

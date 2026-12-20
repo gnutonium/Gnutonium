@@ -9,7 +9,10 @@ export {
   parsePositiveIntHeader,
   parseRemoteIpHeader,
 } from "../../wire/handshake";
-export { buildRejectHeaders } from "./admission";
+export {
+  buildCapacityRejectHeaders,
+  buildRejectHeaders,
+} from "./admission";
 export {
   buildBaseHandshakeHeaders,
   buildClientFinalHeaders,

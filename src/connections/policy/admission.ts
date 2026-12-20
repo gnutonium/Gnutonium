@@ -2,7 +2,13 @@ import {
   lowerCaseHeaders,
   parseRemoteIpHeader,
 } from "../../wire/handshake";
-import type { RejectHandshakePolicy } from "./types";
+import type { LocalHandshakePolicy, RejectHandshakePolicy } from "./types";
+
+export function buildCapacityRejectHeaders(
+  nodeMode: LocalHandshakePolicy["nodeMode"],
+): Record<string, string> {
+  return nodeMode === "ultrapeer" ? { "x-ultrapeer": "True" } : {};
+}
 
 /** Build rejection headers with alternate peer endpoints. */
 export function buildRejectHeaders(
