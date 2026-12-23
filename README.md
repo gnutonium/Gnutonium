@@ -1,80 +1,35 @@
 # Gnutonium
 
-<img src="logo.png" alt="Gnutonium logo" width="720">
+<img src="logo.png" alt="Gnutonium logo" width="520">
 
-![Gnutonium Status TUI screenshot](./status-screenshot.png)
+Gnutonium is a terminal client for the [Gnutella](https://rickcarlino.com/notes/p2p/gnutella-explanation.html) P2P network.
 
-(Screenshot: Gnutonium's download monitor. Keep the client running and run
-`gnutonium status --config gnutella.json` to view active downloads [docs](CLI.md#status-panel) for more details.)
+**Get started** · [Windows](QUICKSTART.md#windows) · [macOS](QUICKSTART.md#macos) · [Linux](QUICKSTART.md#linux) · [npm](QUICKSTART.md#install-with-npm) · [All releases](https://github.com/gnutonium/Gnutonium/releases)
 
-Gnutonium is a text-based client for Gnutella, a peer-to-peer file sharing network with [decades of history and thousands of active users](https://rickcarlino.com/notes/p2p/gnutella-explanation.html).
+[![Gnutonium showing download progress, speed and time remaining](status-screenshot.png)](CLI.md#status-panel)
 
-You can use it as a standalone TUI application or embed it into a Bun application as a library.
+## Search and download
 
-It is compatible with major clients like GTK-Gnutella, Phex, Shareaza, Limewire and others.
+Gnutonium connects automatically. Once you're connected, type `search` followed by a few words from the filename. Give the network a few seconds to respond, then type `results`.
 
-Shared ZIP archives can be found by the names and paths of files inside them. A matching search result downloads the whole ZIP archive.
+For example, a community Linux project might share its server and desktop installers on Gnutella.
 
-## Prebuilt Binaries
+```text
+[01/03 000] search linux iso
+q1: "linux iso"
 
-- Windows: [64 Bit](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-windows-x64.exe), [Baseline\*](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-windows-x64-baseline.exe)
-- Mac: [Intel](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-darwin-x64), [Apple Silicon](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-darwin-arm64)
-- Linux: [64 Bit](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-x64), [Baseline\*](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-x64-baseline), [ARM64](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-arm64)
-- Linux (Alpine / musl): [64 Bit](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-x64-musl), [Baseline\*](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-x64-musl-baseline), [ARM64](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-arm64-musl)
-- [All releases](https://github.com/gnutonium/Gnutonium/releases)
-
-\* Baseline builds support older x64 CPUs that cannot run the standard build.
-
-After downloading a Gnutonium build, run the executable directly:
-
-```bash
-./gnutonium-linux-x64 init --config gnutella.json
-./gnutonium-linux-x64 run --config gnutella.json
+[01/03 002] results
+q1: "linux iso"
+No      Size  File
+--  --------  ---------------------------------
+ 1    1.2 gb  community-linux-server-amd64.iso
+ 2    2.4 gb  community-linux-desktop-amd64.iso
 ```
 
-## Install From npm
+Type `download 2` for the desktop installer or `download 1,2` for both. Use `downloads` to check progress. Finished files go in `downloads/`.
 
-Gnutonium requires Bun 1.4.4 or newer. **NOTE:** Gnutonium does not work on Node yet - raise an issue if this is a feature you want.
+## Share your files
 
-```bash
-npm install -g gnutonium
-gnutonium init --config gnutella.json
-gnutonium run --config gnutella.json
-```
+**Gnutonium shares the contents of `downloads/` by default, including finished downloads.** To share your own files, copy them into that folder and type `rescan`. Move files out and run `rescan` again to stop sharing them.
 
-## From Source
-
-If you want to run from source:
-
-```bash
-bun install
-bun run bin/gnutonium.ts init --config gnutella.json
-bun run bin/gnutonium.ts run --config gnutella.json
-```
-
-## Library Use
-
-Install the library with `npm install gnutonium` and run it with Bun (not Node).
-
-```ts
-import { GnutellaServent, loadDoc } from "gnutonium";
-
-const configPath = "./gnutella.json";
-const doc = await loadDoc(configPath);
-const node = new GnutellaServent(configPath, doc);
-
-await node.start();
-node.sendQuery("hello world");
-```
-
-Gnutonium identifies itself on the network with vendor code `NIUM`.
-
-## Guides
-
-- [Quickstart](QUICKSTART.md): get the CLI working in a few minutes
-- [CLI Guide](CLI.md): full command and config reference
-- [Developer Guide](DEVELOPER.md): embed Gnutonium and follow the source reading guide
-
-## License
-
-Gnutonium is released under the GNU General Public License v3.0. See [LICENSE](LICENSE).
+[Quickstart](QUICKSTART.md) · [Download monitor](CLI.md#status-panel) · [Command guide](CLI.md) · [TypeScript library](DEVELOPER.md) · [GPL v3](LICENSE)

@@ -92,6 +92,29 @@ function makeManager(
 }
 
 describe("download manager", () => {
+  test("removing a completed download keeps a file resumed in place", async () => {
+    await withTempDir(async (dir) => {
+      const node = makeManager(path.join(dir, "config.json"));
+      const destination = path.join(dir, "alpha.txt");
+      await fs.writeFile(destination, "he");
+      node.transfers.direct = async (_hit, file) => {
+        await fs.appendFile(file, "llo");
+      };
+      const job = await node.manager.queue(hit(), destination);
+      try {
+        await node.manager.start();
+        await waitFor(
+          () => node.manager.getJobs()[0]?.status === "complete",
+        );
+        await node.manager.remove(job.id);
+        expect(node.manager.getJobs()).toEqual([]);
+        expect(await fs.readFile(destination, "utf8")).toBe("hello");
+      } finally {
+        await node.manager.stop();
+      }
+    });
+  });
+
   test("does not replace a dangling symlink at download completion", async () => {
     await withTempDir(async (dir) => {
       const node = makeManager(path.join(dir, "config.json"), {
@@ -346,5 +369,108 @@ describe("download manager", () => {
         await node.manager.stop();
       }
     });
+  });
+});
+
+test("restart preserves exact paths, remote names and file index zero", async () => {
+  await withTempDir(async (dir) => {
+    const config = path.join(dir, "config.json");
+    const destination = path.join(dir, "partial\u00a0");
+    const other = destination.trim();
+    await fs.writeFile(destination, "he");
+    await fs.writeFile(other, "keep");
+    const initial = makeManager(config);
+    const job = await initial.manager.queue(
+      hit({ fileName: " alpha ", fileIndex: 0 }),
+      destination,
+    );
+    await initial.manager.pause(job.id);
+    const restarted = makeManager(config);
+    await restarted.manager.start();
+    try {
+      expect(restarted.manager.getJobs()[0]).toMatchObject({
+        destPath: destination,
+        incompletePath: destination,
+        fileName: " alpha ",
+        sources: [{ fileIndex: 0, fileName: " alpha " }],
+      });
+      await restarted.manager.remove(job.id);
+      expect(await fs.readFile(other, "utf8")).toBe("keep");
+    } finally {
+      await restarted.manager.stop();
+    }
+  });
+});
+
+test("long Unicode result names cannot prevent the queue from reopening", async () => {
+  await withTempDir(async (dir) => {
+    const config = path.join(dir, "config.json");
+    const fileName = "🎵".repeat(100) + ".flac";
+    const first = makeManager(config);
+    const job = await first.manager.queue(hit({ fileName }));
+    expect(job.destPath).toEndWith(".flac");
+    expect(job.destPath).not.toContain("�");
+    await fs.mkdir(path.dirname(job.incompletePath), { recursive: true });
+    await fs.writeFile(job.incompletePath, "he");
+    const second = makeManager(config);
+    await second.manager.persist();
+    expect(second.manager.getJobs()[0]).toMatchObject({
+      fileName,
+      bytesCompleted: 2,
+    });
+  });
+});
+
+test("merging and shutdown preserve active and paused state during cancellation", async () => {
+  await withTempDir(async (dir) => {
+    const config = path.join(dir, "config.json");
+    const node = makeManager(config);
+    const source = hit({ sha1Urn: sha1UrnFor(Buffer.from("hello")) });
+    let release: (() => void) | undefined;
+    node.transfers.direct = async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      throw new Error("cancelled");
+    };
+    const job = await node.manager.queue(source);
+    try {
+      await node.manager.start();
+      await waitFor(() => !!release);
+      const merged = await node.manager.queue({
+        ...source,
+        remotePort: 6347,
+      });
+      expect(merged.status).toBe("active");
+      expect(merged.sources).toHaveLength(2);
+      expect((await node.manager.resume(job.id)).status).toBe("active");
+      await node.manager.pause(job.id);
+      await node.manager.stop();
+      const restarted = makeManager(config);
+      await restarted.manager.persist();
+      expect(restarted.manager.getJobs()[0]?.status).toBe("paused");
+    } finally {
+      release?.();
+      await node.manager.stop();
+    }
+  });
+});
+
+test("an explicit path cannot turn a finished file or another job into a removable partial", async () => {
+  await withTempDir(async (dir) => {
+    const node = makeManager(path.join(dir, "config.json"));
+    const dest = path.join(dir, "finished");
+    await fs.writeFile(dest, "hello");
+    for (const fileSize of [0, 4, 5])
+      await expect(
+        node.manager.queue(hit({ fileSize }), dest),
+      ).rejects.toThrow("partial");
+    expect(node.manager.getJobs()).toHaveLength(0);
+    expect(await fs.readFile(dest, "utf8")).toBe("hello");
+    const job = await node.manager.queue(hit());
+    await expect(node.manager.queue(hit(), job.destPath)).rejects.toThrow(
+      "another download",
+    );
+    expect(node.manager.getJobs()).toHaveLength(1);
   });
 });

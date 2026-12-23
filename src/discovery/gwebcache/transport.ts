@@ -135,19 +135,30 @@ function readNodeResponse(
   });
   res.on("error", reject);
   res.on("end", () => {
-    const headers = new Headers();
-    for (const [key, value] of Object.entries(res.headers)) {
-      if (value !== undefined)
-        headers.set(key, Array.isArray(value) ? value.join(", ") : value);
+    try {
+      resolve(cacheResponse(res, chunks));
+    } catch (error) {
+      reject(
+        new Error("invalid gwebcache HTTP response", { cause: error }),
+      );
     }
-    const status = res.statusCode ?? 502;
-    resolve(
-      new Response(
-        [204, 205, 304].includes(status) ? null : Buffer.concat(chunks),
-        { status, headers },
-      ),
-    );
   });
+}
+
+function cacheResponse(
+  res: http.IncomingMessage,
+  chunks: Buffer[],
+): Response {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(res.headers)) {
+    if (value !== undefined)
+      headers.set(key, Array.isArray(value) ? value.join(", ") : value);
+  }
+  const status = res.statusCode ?? 502;
+  return new Response(
+    [204, 205, 304].includes(status) ? null : Buffer.concat(chunks),
+    { status, headers },
+  );
 }
 
 /** Honor both Node lookup callback forms without resolving the hostname again. */

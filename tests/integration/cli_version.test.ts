@@ -36,3 +36,28 @@ test("version flags print the package version without reading configuration or r
     }
   });
 });
+
+test("help explains startup without loading settings or running commands", async () => {
+  await withTempDir(async (dir) => {
+    const config = path.join(dir, "settings.json");
+    await fs.writeFile(config, "invalid json");
+    const child = Bun.spawn(
+      [...cliInvocation(config), "--help", "--exec", "quit"],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [out, err, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(code).toBe(0);
+    expect(err).toBe("");
+    expect(out).toContain("gnutonium init");
+    expect(out).toContain("shares the downloads folder");
+    expect(out).not.toContain("exec>");
+    expect(await fs.readdir(dir)).toEqual(["settings.json"]);
+  });
+});

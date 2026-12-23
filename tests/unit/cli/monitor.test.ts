@@ -43,10 +43,10 @@ describe("monitor modes", () => {
       }
       await expect(
         executeLine(context, "monitor unknown"),
-      ).rejects.toThrow("usage: monitor");
+      ).rejects.toThrow("Usage: monitor");
       await expect(
         executeLine(context, "monitor downloads extra"),
-      ).rejects.toThrow("usage: monitor");
+      ).rejects.toThrow("Usage: monitor");
     });
   });
 

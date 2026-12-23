@@ -167,10 +167,16 @@ ptyTest(
         const client = terminalClient(configPath);
         try {
           await until(() => /\[0+\//.test(client.output()), client.output);
+          await client.wait("Shared folder:");
+          await client.send("help\r");
+          await client.wait("Manage downloads");
+          await client.wait("clear complete");
           await client.send("sleep 0.1\rquit\rquery never-executed\r");
           await until(() => client.child.exitCode !== null, client.output);
           expect(await client.child.exited).toBe(0);
-          expect(client.output()).not.toContain("no peers connected");
+          expect(client.output()).not.toContain(
+            "No peers connected. Wait for a connection, then repeat your search.",
+          );
         } finally {
           await client.close();
         }

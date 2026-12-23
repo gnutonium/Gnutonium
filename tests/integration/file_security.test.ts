@@ -117,6 +117,7 @@ test("malicious HTTP responses cannot overwrite linked destinations or buffer un
             resultNo: 1,
             queryIdHex: "aa".repeat(16),
             queryHops: 1,
+            localReferral: true,
             remoteHost: "127.0.0.1",
             remotePort: port,
             speedKBps: 1,
@@ -200,3 +201,63 @@ test.each([
     });
   },
 );
+
+test("a zero-byte hit cannot authorize a larger download", async () => {
+  await withTempDir(async (dir) => {
+    const node = makeNode(path.join(dir, "config.json"));
+    const dest = path.join(dir, "empty");
+    try {
+      await withServer(
+        (socket) =>
+          socket.once("data", () =>
+            socket.end("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"),
+          ),
+        async (port) => {
+          await expect(
+            node.transfers.directDownload(
+              {
+                resultNo: 1,
+                queryIdHex: "aa".repeat(16),
+                queryHops: 0,
+                localReferral: true,
+                remoteHost: "127.0.0.1",
+                remotePort: port,
+                speedKBps: 1,
+                fileIndex: 1,
+                fileName: "empty",
+                fileSize: 0,
+                serventIdHex: "bb".repeat(16),
+                viaPeerKey: "local",
+              },
+              dest,
+            ),
+          ).rejects.toThrow("expected 0 bytes");
+          expect(await fs.exists(dest)).toBe(false);
+        },
+      );
+    } finally {
+      await node.stop();
+    }
+  });
+});
+
+test("saving private state leaves pre-existing temporary links untouched", async () => {
+  await withTempDir(async (dir) => {
+    const config = path.join(dir, "config.json");
+    const secret = path.join(dir, "secret");
+    await fs.writeFile(secret, "private");
+    const files = [
+      config,
+      path.join(dir, "downloads.json"),
+      path.join(dir, "share-index.json"),
+    ];
+    for (const file of files) await fs.symlink(secret, file + ".tmp");
+    await makeNode(config).save();
+    expect(await fs.readFile(secret, "utf8")).toBe("private");
+    for (const file of files) {
+      expect((await fs.lstat(file)).isFile()).toBe(true);
+      if (process.platform !== "win32")
+        expect((await fs.stat(file)).mode & 0o077).toBe(0);
+    }
+  });
+});

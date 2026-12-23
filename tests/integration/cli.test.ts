@@ -136,7 +136,7 @@ test("real --exec uses selectors, destinations, continue-after-error, and preser
         fileSize: 7,
         urns: [],
         destPath: completed,
-        incompletePath: path.join(dir, "old.part"),
+        incompletePath: completed,
         bytesCompleted: 7,
         createdAt: new Date().toJSON(),
         updatedAt: new Date().toJSON(),
@@ -167,6 +167,7 @@ test("real --exec uses selectors, destinations, continue-after-error, and preser
       const commands = [
         `browse 127.0.0.1:${server.port}`,
         `browse 127.0.0.1:${server.port}`,
+        "help",
         "results q1-q2,q1",
         `download 1-3 "${destination}"`,
         "download 1,999",
@@ -201,14 +202,17 @@ test("real --exec uses selectors, destinations, continue-after-error, and preser
       ]);
       expect(code).toBe(0);
       expect(stderr).toBe("");
+      expect(stdout).toContain("Manage downloads");
+      expect(stdout).toContain("download 1,3-5");
       expect(stdout).toContain(
-        "a destination requires exactly one unique result",
+        "choose a file path for one result at a time",
       );
       expect(stdout).toContain("no such result 999");
       expect(stdout).toContain("download: d2");
       expect(stdout).toContain(JSON.stringify(destination));
-      expect(stdout).toContain("pause: 3 succeeded, 0 no-op, 0 failed");
-      expect(stdout).toContain("clear: 2 succeeded, 0 no-op, 0 failed");
+      for (const id of ["d2", "d3", "d4"])
+        expect(stdout).toContain(`download ${id} paused`);
+      expect(stdout).toContain("Cleared search q2.");
       expect(stdout).toContain("download d1 removed");
       expect(stdout).toContain("command failed: unknown command: bogus");
       expect(stdout).not.toContain("exec> query after-quit");

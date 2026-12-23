@@ -1,4 +1,4 @@
-import fs from "node:fs/promises";
+import { writeAtomicText } from "../shared";
 
 const pending = new Map<string, Promise<void>>();
 
@@ -10,11 +10,7 @@ export async function writeConfigJson(
   const previous = pending.get(file) ?? Promise.resolve();
   const task = previous
     .catch(() => undefined)
-    .then(async () => {
-      const temporary = `${file}.tmp`;
-      await fs.writeFile(temporary, contents, "utf8");
-      await fs.rename(temporary, file);
-    });
+    .then(() => writeAtomicText(file, contents));
   pending.set(file, task);
   try {
     await task;

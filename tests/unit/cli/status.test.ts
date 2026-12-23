@@ -125,6 +125,7 @@ test("panel prioritizes active transfers, calculates totals, and scrolls through
       measured: false,
     });
   const top = renderStatus(snapshot, 120, 24);
+  expect(top.frame).toContain("q close");
   expect(top.frame).toContain("50%");
   expect(top.frame).toContain("1.0 kb/s");
   expect(top.frame).toContain("39 complete");

@@ -76,7 +76,7 @@ test("results groups all queries under headings and an ID filters without changi
     // Result lookup is independent of which listing was most recently printed.
     expect(node.getResult(1).fileName).toBe("beta.txt");
     expect(node.getResult(2).fileName).toBe("alpha.txt");
-    expect(await run("clear", "q1")).toBe("");
+    expect(await run("clear", "q1")).toBe("Cleared search q1.");
     expect(() => node.getResults(a!.id)).toThrow("no such search");
     expect(node.getResults(b!.id)).toHaveLength(1);
     deliver(node, a!.id, "late-alpha.txt");
@@ -85,8 +85,10 @@ test("results groups all queries under headings and an ID filters without changi
     await expect(run("results", "q1")).rejects.toThrow(
       "no such search q1",
     );
-    expect(await run("clear", "q2")).toBe("");
-    expect(await run("results")).toBe("no searches");
+    expect(await run("clear", "q2")).toBe("Cleared search q2.");
+    expect(await run("results")).toBe(
+      "No searches. Try search linux iso.",
+    );
   });
 });
 
@@ -115,11 +117,11 @@ test("query summaries retain empty searches and reject invalid filters", async (
       "results",
     );
     expect(logs).toEqual([
-      'q1: "fixture"\nno results\n\nq2: "fixture"\nno results\nresults: 2 succeeded, 0 no-op, 0 failed',
+      'q1: "fixture"\nNo matches.\n\nq2: "fixture"\nNo matches.',
     ]);
     await expect(
       executeLine(executionContext(node), "results q1 q2"),
-    ).rejects.toThrow("usage: results [selector]");
+    ).rejects.toThrow("Usage: results [search]");
     await expect(
       executeLine(executionContext(node), "results q999"),
     ).rejects.toThrow("no such search");
@@ -137,10 +139,12 @@ test("offline and invalid queries leave existing sessions alone", async () => {
       executionContext(node, (line) => logs.push(line)),
       "query offline",
     );
-    expect(logs).toEqual(["no peers connected"]);
+    expect(logs).toEqual([
+      "No peers connected. Wait for a connection, then repeat your search.",
+    ]);
     await expect(
       executeLine(executionContext(node), "query"),
-    ).rejects.toThrow("usage:");
+    ).rejects.toThrow("Usage:");
     expect(node.getSearches().map((search) => search.id)).toEqual([a.id]);
   });
 });
@@ -157,7 +161,7 @@ test("clear without an ID removes all searches and ignores their late replies", 
       executionContext(node, (line) => logs.push(line)),
       "clear",
     );
-    expect(logs).toEqual(["clear: 2 succeeded, 0 no-op, 0 failed"]);
+    expect(logs).toEqual(["Cleared search q1.", "Cleared search q2."]);
     expect(node.getSearches()).toEqual([]);
     expect(() => node.getResult(1)).toThrow("no such result");
     deliver(node, a.id, "late-alpha.txt");

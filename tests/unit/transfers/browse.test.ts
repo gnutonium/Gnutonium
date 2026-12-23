@@ -203,57 +203,76 @@ describe("browse host", () => {
     });
   });
 
-  test("uses an existing peer when browsing by its advertised address", async () => {
-    await withTempDir(async (dir) => {
-      const share = makeShare(1, path.join(dir, "alpha.txt"), "alpha.txt");
-      const payload = encodeQueryHit(
-        6346,
-        "9.8.7.6",
-        256,
-        [share],
-        Buffer.alloc(16, 0x11),
-      );
-      const packet = buildHeader(
-        Buffer.alloc(16),
-        TYPE.QUERY_HIT,
-        0,
-        0,
-        payload,
-      );
-      const socket = new ScriptedSocket(
-        browseResponse(
-          [
-            "HTTP/1.1 200 OK",
-            "Content-Type: application/x-gnutella-packets",
-            `Content-Length: ${packet.length}`,
-          ],
-          packet,
-        ),
-      );
-      const node = makeNode(path.join(dir, "protocol.json"), {
-        collaborators: {
-          netFactory: {
-            createConnection: () => {
-              queueMicrotask(() => socket.emit("connect"));
-              return socket as unknown as net.Socket;
+  test.each([
+    ["9.8.7.6", 6346, "9.8.7.6", 6346],
+    ["192.168.1.5", 1234, "9.8.7.6", 6346],
+    ["8.8.4.4", 1234, "8.8.4.4", 1234],
+  ] as const)(
+    "browsed peer advertising %s:%i uses %s:%i",
+    async (host, port, remoteHost, remotePort) => {
+      await withTempDir(async (dir) => {
+        const share = makeShare(
+          1,
+          path.join(dir, "alpha.txt"),
+          "alpha.txt",
+        );
+        const payload = encodeQueryHit(
+          port,
+          host,
+          256,
+          [share],
+          Buffer.alloc(16, 0x11),
+        );
+        const packet = buildHeader(
+          Buffer.alloc(16),
+          TYPE.QUERY_HIT,
+          0,
+          0,
+          payload,
+        );
+        const socket = new ScriptedSocket(
+          browseResponse(
+            [
+              "HTTP/1.1 200 OK",
+              "Content-Type: application/x-gnutella-packets",
+              `Content-Length: ${packet.length}`,
+            ],
+            packet,
+          ),
+        );
+        const node = makeNode(path.join(dir, "protocol.json"), {
+          collaborators: {
+            netFactory: {
+              createConnection: () => {
+                queueMicrotask(() => socket.emit("connect"));
+                return socket as unknown as net.Socket;
+              },
             },
           },
-        },
-      });
-      const peer = makePeer("198.51.100.10:55000");
-      peer.key = "matched-peer";
-      peer.dialTarget = "9.8.7.6:6346";
-      node.connections.peers.set(peer.key, peer);
+        });
+        const peer = makePeer("198.51.100.10:55000");
+        peer.key = "matched-peer";
+        peer.dialTarget = "9.8.7.6:6346";
+        node.connections.peers.set(peer.key, peer);
 
-      await expect(node.browsePeer("9.8.7.6:6346")).resolves.toMatchObject(
-        { resultCount: 1, kind: "browse", status: "complete" },
-      );
-      expect(node.getResults(node.getSearches()[0]!.id)[0]).toMatchObject({
-        fileName: "alpha.txt",
-        viaPeerKey: "matched-peer",
+        await expect(
+          node.browsePeer("9.8.7.6:6346"),
+        ).resolves.toMatchObject({
+          resultCount: 1,
+          kind: "browse",
+          status: "complete",
+        });
+        expect(
+          node.getResults(node.getSearches()[0]!.id)[0],
+        ).toMatchObject({
+          fileName: "alpha.txt",
+          viaPeerKey: "matched-peer",
+          remoteHost,
+          remotePort,
+        });
       });
-    });
-  });
+    },
+  );
 
   test("accepts complete close-delimited browse-host responses", async () => {
     await withTempDir(async (dir) => {

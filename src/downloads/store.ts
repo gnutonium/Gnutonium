@@ -1,6 +1,6 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { ensureDir, fileExists } from "../shared";
+import { ensureDir, writeAtomicText } from "../shared";
 import type {
   DownloadJob,
   DownloadSource,
@@ -30,6 +30,11 @@ function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed || undefined;
+}
+
+// Whitespace is significant in filesystem paths and remote file names.
+function fileString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length ? value : undefined;
 }
 
 function stringArray(value: unknown): string[] {
@@ -84,17 +89,17 @@ function requiredSourceFields(
   input: Record<string, unknown>,
 ): RequiredSourceFields | undefined {
   const remoteHost = nonEmptyString(input.remoteHost);
-  const fileName = nonEmptyString(input.fileName);
+  const fileName = fileString(input.fileName);
   const serventIdHex = nonEmptyString(input.serventIdHex);
   const viaPeerKey = nonEmptyString(input.viaPeerKey);
   const queryIdHex = nonEmptyString(input.queryIdHex);
   const remotePort = nonNegativeNumber(input.remotePort);
-  const fileIndex = nonNegativeNumber(input.fileIndex);
+  const fileIndex = optionalNonNegativeNumber(input.fileIndex);
   const fileSize = nonNegativeNumber(input.fileSize);
   if (
     !remoteHost ||
     !remotePort ||
-    !fileIndex ||
+    fileIndex == null ||
     !fileName ||
     !serventIdHex ||
     !viaPeerKey ||
@@ -123,6 +128,7 @@ function applyOptionalSourceFields(
   const lastAttemptAt = nonEmptyString(input.lastAttemptAt);
   const lastError = nonEmptyString(input.lastError);
   const cooldownUntil = optionalNonNegativeNumber(input.cooldownUntil);
+  if (input.localReferral === true) source.localReferral = true;
   if (sha1Urn) source.sha1Urn = sha1Urn;
   if (vendorCode) source.vendorCode = vendorCode;
   if (typeof input.needsPush === "boolean")
@@ -169,9 +175,9 @@ function requiredJobFields(
   input: Record<string, unknown>,
 ): RequiredJobFields | undefined {
   const id = nonEmptyString(input.id);
-  const fileName = nonEmptyString(input.fileName);
-  const destPath = nonEmptyString(input.destPath);
-  const incompletePath = nonEmptyString(input.incompletePath);
+  const fileName = fileString(input.fileName);
+  const destPath = fileString(input.destPath);
+  const incompletePath = fileString(input.incompletePath);
   const createdAt = nonEmptyString(input.createdAt);
   const updatedAt = nonEmptyString(input.updatedAt);
   if (
@@ -259,9 +265,13 @@ export async function readDownloadStore(
   filePath: string,
   options: { strict?: boolean } = {},
 ): Promise<DownloadStoreDoc> {
-  if (!(await fileExists(filePath)))
+  let raw: string;
+  try {
+    raw = await fsp.readFile(filePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return { version: 1, nextId: 1, jobs: [] };
-  const raw = await fsp.readFile(filePath, "utf8");
+  }
   const parsed: unknown = JSON.parse(raw);
   const doc = normalizeDoc(parsed);
   if (options.strict) {
@@ -280,8 +290,6 @@ export async function writeDownloadStore(
   doc: DownloadStoreDoc,
 ): Promise<void> {
   await ensureDir(path.dirname(filePath));
-  const tmp = `${filePath}.tmp`;
   const clean = normalizeDoc(doc);
-  await fsp.writeFile(tmp, `${JSON.stringify(clean, null, 2)}\n`, "utf8");
-  await fsp.rename(tmp, filePath);
+  await writeAtomicText(filePath, `${JSON.stringify(clean, null, 2)}\n`);
 }

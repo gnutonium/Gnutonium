@@ -1,12 +1,14 @@
 import type { PeerConnections } from "../connections/connections";
 import type { PeerConnection as Peer } from "../connections/types";
 import { LOCAL_ROUTE, TYPE } from "../const";
+import { isAllowedPeerReferral } from "../discovery/addresses";
 import type { LocalAddress } from "../discovery/local_address";
 import type { SearchService } from "../search/service";
 import type { ShareLibrary } from "../shares/library";
 import type {
   GnutellaEvent,
   OwnerArguments,
+  PeerAddr,
   RemoteQrpState,
   Route,
   RuntimeConfig,
@@ -57,10 +59,14 @@ type RouterDependencies = {
 };
 /** Owns descriptor dispatch, return routes, and QRP exchange. */
 export class MessageRouter {
-  readonly seen = new Map<string, number>();
-  readonly pingRoutes = new Map<string, Route | typeof LOCAL_ROUTE>();
-  readonly queryRoutes = new Map<string, Route | typeof LOCAL_ROUTE>();
-  readonly pushRoutes = new Map<string, Route>();
+  readonly seen = new state.RoutingCache<number>(65_536);
+  readonly pingRoutes = new state.RoutingCache<Route | typeof LOCAL_ROUTE>(
+    16_384,
+  );
+  readonly queryRoutes = new state.RoutingCache<
+    Route | typeof LOCAL_ROUTE
+  >(16_384, true);
+  readonly pushRoutes = new state.RoutingCache<Route>(16_384);
   qrpTable = new QrpTable();
   private readonly qrpPublisher: QrpPublisher;
   readonly pongCache = new Map<string, PongCacheEntry>();
@@ -116,8 +122,15 @@ export class MessageRouter {
       "descriptorId" | "descriptorIdHex" | "payloadType" | "ttl" | "hops"
     >,
     payload: Buffer,
+    target: PeerAddr,
   ): number {
     const packet = parseQueryHit(payload);
+    // A browsed host behind NAT may report its internal address. The
+    // endpoint that served this listing is already known to be reachable.
+    if (!packet.port || !isAllowedPeerReferral(packet.ip, target.host)) {
+      packet.ip = target.host;
+      packet.port = target.port;
+    }
     this.pushRoutes.set(packet.serventIdHex, {
       peerKey: peer.key,
       ts: this.now(),
@@ -129,6 +142,7 @@ export class MessageRouter {
         viaPeerKey: peer.key,
       },
       packet,
+      target.host,
     );
     return packet.results.length;
   }

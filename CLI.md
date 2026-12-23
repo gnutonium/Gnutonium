@@ -1,497 +1,183 @@
-# CLI Guide
+# Gnutonium command guide
 
-This is the full guide to Gnutonium in the terminal.
+[First download](QUICKSTART.md) · [Search](#find-files) · [Downloads](#manage-downloads) · [Sharing](#share-files) · [Connections](#connect-to-peers) · [Settings](#configuration) · [Scripts](#scripted-usage)
 
-If you just want to get connected and run your first search, start with [QUICKSTART.md](QUICKSTART.md).
+## Start Gnutonium
 
-## Running Gnutonium
+Run these commands in your terminal. If you downloaded the app, replace `gnutonium` with the path to your executable.
 
-You can run Gnutonium either as a prebuilt binary or directly from the source checkout.
+| Command                        | What it does                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| `gnutonium` or `gnutonium run` | Connect and open the prompt. The first run creates your settings and folders. |
+| `gnutonium init`               | Set up your settings and folders without connecting.                          |
+| `gnutonium status`             | Watch downloads in a [second terminal](#status-panel).                        |
+| `gnutonium --help`             | Show startup options.                                                         |
+| `gnutonium --version`          | Print the installed version.                                                  |
 
-Prebuilt binaries are available on the [releases page](https://github.com/gnutonium/Gnutonium/releases).
+Start in the same directory each time. To use settings from another folder, add `--config` to the command, for example `gnutonium run --config my-files/gnutella.json`.
 
-If you're running from source, install the dependencies first:
+**Gnutonium shares the downloads folder by default.** Check its contents before connecting.
 
-```bash
-bun install
-```
+## Find files
 
-The examples in this guide use:
+Type these commands at the Gnutonium prompt. Press **Tab** for suggestions, including the IDs you can use. Type `help` for a command list.
 
-```bash
-gnutonium
-```
+| Command            | What you get                                                    |
+| ------------------ | --------------------------------------------------------------- |
+| `search linux iso` | A new search, such as `q1`. You can also use `query linux iso`. |
+| `queries`          | Open searches and how many matches each has.                    |
+| `results`          | Files grouped by search, with a number beside each file.        |
+| `results q1`       | Just the files from search `q1`.                                |
+| `info 2`           | The size, source and other details of result 2.                 |
+| `magnet 2`         | A magnet link for result 2.                                     |
+| `clear q1`         | Close search `q1` and remove its results.                       |
+| `clear`            | Close all searches. Downloads keep running.                     |
 
-If you're running from source, use this instead:
+If you have no peers yet, wait for a connection and repeat your search. Once you see a search ID, you can run `results` again as more replies arrive.
 
-```bash
-bun run bin/gnutonium.ts
-```
+### Browse one person's files
 
-If you're using a compiled binary somewhere else on your system, substitute its path as needed.
+If you like a file in the results, you can ask the person sharing it what else they have.
 
-Print the installed version with `gnutonium -v` or `gnutonium --version`.
+1. Type `info 2`, replacing `2` with the file's result number.
+2. Copy the address and port on the `source` line. If it says `203.0.113.10:6346`, type `browse 203.0.113.10:6346`.
+3. Type `results` to see the listing. Download any file by its result number.
 
-## First-Time Setup
+To browse someone you're already connected to, type `peers` and use an ID from the first column, such as `browse p1`.
 
-Create a config file:
+## Manage downloads
 
-```bash
-gnutonium init --config gnutella.json
-```
+Use the **result number** to start a download. Gnutonium gives the download its own **ID** so you can manage it even after you close the search.
 
-This creates a default config unless the file already exists.
+| Command          | What it does                                                      |
+| ---------------- | ----------------------------------------------------------------- |
+| `download 2`     | Queue result 2.                                                   |
+| `downloads`      | List downloads with their IDs, progress and status.               |
+| `info d1`        | Show the save location, sources and any errors for download `d1`. |
+| `pause d1`       | Stop temporarily and keep the partial file.                       |
+| `resume d1`      | Continue a paused download or retry a failed one.                 |
+| `clear complete` | Remove finished downloads from the list and keep the files.       |
+| `remove d1`      | Remove the download and delete its incomplete file, if any.       |
 
-Then start Gnutonium:
+**Removing a download deletes unfinished work immediately.** Use `pause` if you want to continue later. `clear d1` does the same thing as `remove d1`.
 
-```bash
-gnutonium run --config gnutella.json
-```
+### Choose where to save a file
 
-Once it's running, you'll be dropped into the interactive CLI.
-
-Try:
+Finished files normally go in `downloads`. To pick a different name or folder for a single result, put the path after the number. Quote paths with spaces.
 
 ```text
-status
-peers
-query jazz piano
+download 2 "Images/Linux desktop.iso"
 ```
 
-## Status Panel
+Relative paths start in the directory where you launched Gnutonium. On Windows, use forward slashes in paths at the prompt. Choose a new filename unless you're resuming the same file. Gnutonium accepts an existing file only if it’s a regular file with a single link, smaller than the expected download and unused by other jobs. Removing the unfinished job deletes that partial file.
 
-Open a continuously refreshing download monitor in another terminal:
+### Work with several items at once
 
-```bash
-gnutonium status --config=gnutella.json
-```
+Choose individual files with commas or a range with a dash. For searches and downloads, include the letter at both ends of the range.
 
-The panel shows download counts, remaining and completed bytes, transfer rates,
-per-file progress, and library size. Wider terminals also show file sizes and
-estimated time remaining. Active downloads appear first, followed by verification,
-failures, queued and paused jobs, and completed downloads.
+| Example                   | What it does                                |
+| ------------------------- | ------------------------------------------- |
+| `download 1,3-5`          | Download results 1, 3, 4 and 5.             |
+| `results q1,q3`           | Show two searches together.                 |
+| `pause d1-d3`             | Pause downloads d1 through d3.              |
+| `downloads active,queued` | List files in progress or waiting to start. |
+| `resume paused`           | Continue every paused download.             |
 
-Use **↑/↓** or **j/k** to scroll, **Page Up/Page Down** to move a page, and
-**Home/End** to jump to either end. **q** or **Ctrl-C** closes the panel.
+Use `download 2,3` for two files. A space changes the meaning. `download 2 3` saves result 2 to a file named `3`.
 
-The view refreshes every second, reading the configured state files and measuring
-partial-file growth. It does not start a client. Counts and
-completed bytes cover the jobs currently in the download history.
+Ranges skip gaps. If you name a missing ID individually, Gnutonium stops before making any changes. If several results point to the same file, they can become sources for a single download.
+
+### Check a download's status
+
+| Status                | What it means                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `queued`              | Waiting for a free slot or another attempt.                                                                                    |
+| `active`              | Trying to get the file from a peer.                                                                                            |
+| `paused`              | Waiting for you to run `resume`.                                                                                               |
+| `verifying`           | Checking the downloaded file.                                                                                                  |
+| `complete`            | The file is ready. Use `info d1` to find it.                                                                                   |
+| `failed`              | Transfers stopped. Check `info d1` for the error and retry with `resume d1`.                                                   |
+| `verification_failed` | The file didn't match the expected checksum (shown as **Mismatch** in the panel). Resuming discards that copy and starts over. |
+
+To find both kinds of failure, use `downloads failed,verification_failed`.
+
+### Clear a list
+
+Check the list with `downloads` or `queries` first. A status after `clear` applies to downloads. Include `searches` to close searches by status.
+
+| Command                 | Effect                                                                                                               |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `clear searches failed` | Close failed searches. Search filters also include `active` and `complete`.                                          |
+| `clear searches all`    | Close every search, just like `clear`.                                                                               |
+| `clear downloads all`   | Cancel all downloads and clear the list. **Deletes every incomplete file in the list.** Finished files stay on disk. |
+
+## Status panel
+
+Keep Gnutonium running. In a second terminal, use the same folder and config file to run `gnutonium status`. The panel updates every second. Widen the terminal to see file sizes and estimated time remaining.
+
+Use **↑** and **↓** or **k** and **j** to scroll, **Page Up** and **Page Down** to move a page, and **Home** and **End** to jump to either end. Press **q** to close just the panel.
+
+For a log in the main window, type `monitor downloads`. Use `monitor on` for all activity and `monitor off` to stop logging.
+
+## Share files
+
+Put files you want to share in the downloads folder shown at startup. Move files out to stop sharing them. Run `rescan` to pick up changes immediately and `shares` to review the list.
+
+A search can match names and paths inside a shared ZIP. The entire archive is available for download.
+
+## Connect to peers
+
+Gnutonium finds peers automatically. At the prompt, `status` shows your connection count, the address other peers see and whether they can reach you. If reachability is `unknown`, Gnutonium hasn't confirmed an incoming connection yet. You can still search once you have a peer.
+
+| Command                     | What it does                                                            |
+| --------------------------- | ----------------------------------------------------------------------- |
+| `peers`                     | List connected peers and their addresses.                               |
+| `connect 203.0.113.10:6346` | Connect to a known peer. Substitute its IP address and port.            |
+| `ping`                      | Ask nearby peers to respond. Use `ping 2` to reach up to two hops away. |
+| `block 203.0.113.10`        | Disconnect peers at this address and block future connections.          |
+| `blocked`                   | List blocked addresses.                                                 |
+| `unblock 203.0.113.10`      | Allow connections to the address again.                                 |
+
+In the `peers` table, **O** means outgoing and **I** means incoming. **Z** indicates [compression](docs/compression-pseudospec.md), **L** indicates TLS and **U** marks an ultrapeer that relays traffic.
+
+Type `save` to write settings and remembered peers to disk immediately. Use `quit` or `exit` to shut down.
 
 ## Configuration
 
-Gnutonium stores both your settings and a small amount of remembered network state in the same JSON file.
+Quit Gnutonium before editing `gnutella.json`. Change the fields inside `config`, leave `state` for Gnutonium to manage, then start the app again.
 
-Most people won't need to change much beyond the data directory and networking settings.
+### Folders and download limits
 
-### Main Settings
+| Setting                        | When to change it                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `downloads_dir`                | Choose the folder to share and receive finished files. Defaults to `downloads`.                         |
+| `incomplete_downloads_dir`     | Choose where to keep unfinished files. Defaults to `incomplete`. Keep it outside the shared folder.     |
+| `data_dir`                     | Choose where Gnutonium keeps its lists of files and downloads. Defaults to the config file's directory. |
+| `download_queue_size`          | Limit simultaneous downloads. The default is 6.                                                         |
+| `download_max_active_per_host` | Limit downloads from one computer. The default is 2.                                                    |
+| `verify_downloads`             | Leave this set to `true` to check files when a peer supplies a SHA-1 checksum.                          |
 
-| Setting                               | What it does                                                                                                                                             |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config.data_dir`                     | Root directory for Gnutonium's files. Downloads go under `<data_dir>/downloads` and partial downloads under `<data_dir>/incomplete` by default.          |
-| `config.listen_ip`                    | Local IPv4 address to listen on. `0.0.0.0` is usually what you want.                                                                                     |
-| `config.listen_port`                  | Local TCP port Gnutonium listens on.                                                                                                                     |
-| `config.advertised_ip`                | Public IPv4 address other peers should use to reach you. Useful when your public address differs from your local bind address.                           |
-| `config.advertised_port`              | Public TCP port other peers should use to reach you.                                                                                                     |
-| `config.blocked_ips`                  | IPv4 addresses Gnutonium should refuse, forget, and stop dialing.                                                                                        |
-| `config.gwebcaches`               | Cache objects keyed by URL, including configured and discovered caches. Missing or empty collections are populated with bundled defaults.                                                       |
-| `config.mode`                         | Use `"auto"` (default), `"leaf"` to always run as a leaf, or `"ultra"` to always run as an ultrapeer. |
-| `config.max_ultrapeer_connections`    | Maximum number of connections to ultrapeers. Defaults to `3` in leaf mode or `40` in ultrapeer mode.                                                       |
-| `config.max_leaf_connections`         | Maximum number of leaf connections in ultrapeer mode. Defaults to `100`.                                                                                  |
-| `config.max_ttl`                      | Maximum descriptor TTL Gnutonium will advertise or relay. Defaults to `4`.                                                                               |
-| `config.log_ignore`                   | Event categories to hide while monitoring is enabled.                                                                                                    |
-| `config.downloads_dir`                | Where completed downloads are stored. Relative paths are resolved under `data_dir`.                                                                      |
-| `config.incomplete_downloads_dir`     | Where partial downloads are kept. Relative paths are resolved under `data_dir`.                                                                          |
-| `config.download_queue_size`          | Maximum number of active downloads. Defaults to `6`.                                                                                                     |
-| `config.download_max_active_per_host` | Maximum simultaneous downloads from one remote host. Defaults to `2`.                                                                                    |
-| `config.download_retry_limit`         | Number of consecutive attempts a source gets without making progress before the job fails. Defaults to `10`. Saving new bytes resets the counter.        |
-| `config.download_retry_backoff_sec`   | How long to wait before retrying a failed source. Defaults to `60` seconds.                                                                              |
-| `config.download_idle_timeout_ms`     | Maximum time a download body can stop making progress before timing out. Defaults to `60000` ms. Connection and HTTP-header timeouts stay at 15 seconds. |
-| `config.verify_downloads`             | Verifies completed files against their SHA1 URN when one is available. Defaults to `true`.                                                               |
+Relative folder paths start at `data_dir`. If you change it, check both download paths too. Absolute paths still point to the same folders. Changing a setting doesn't move existing files.
 
-Explicit connection limits are preserved, including limits saved by older versions. Remove `max_ultrapeer_connections` to use the default for the selected mode, or set it explicitly when switching modes. Compression is enabled by default. Adjust the limits to fit your available bandwidth and CPU capacity.
+### Network settings
 
-### Automatic mode
+The default `mode` is `"auto"`. You start as a leaf. If other peers can reach you and your computer has enough resources, Gnutonium can become an ultrapeer and relay traffic for others. Choose `"leaf"` to avoid relaying or `"ultra"` to always act as an ultrapeer.
 
-New configurations use `"mode": "auto"`. Each session starts as a leaf. After 15 minutes, Gnutonium can become an ultrapeer and relay traffic for other users. It needs a public IPv4 address, verified inbound TCP, two distinct public ultrapeers connected for at least a minute, room for two ultrapeers and a leaf, and at least 64 MiB of available memory. Choose `"leaf"` to avoid relaying traffic.
+- `listen_ip` and `listen_port` control where Gnutonium accepts connections. The default IP, `0.0.0.0`, listens on all local IPv4 interfaces.
+- `advertised_ip` and `advertised_port` tell peers how to reach you if your public address or port differs.
+- `max_ultrapeer_connections` defaults to 3 as a leaf and 40 as an ultrapeer. Remove a fixed limit to use these defaults. `max_leaf_connections` defaults to 100 as an ultrapeer.
 
-A successful inbound peer handshake from the public Internet verifies TCP. Gnutonium can also ask a connected peer that supports TCP Connect Back to open a new connection to the advertised port. A matching reply must arrive within 30 seconds. A router mapping or a LAN connection alone cannot verify public access. The interactive `status` command and `--exec 'status'` show the current decision. An `unknown` result can mean no compatible peer has answered yet.
+## Scripted usage
 
-Gnutonium rechecks after 10 minutes. Three missed attempts, an hour without new evidence, an endpoint change, insufficient slots or a minute of low memory return an automatic ultrapeer to leaf mode. It waits 30 minutes before promoting again. Changing roles briefly reconnects peers to negotiate the new role. The listener and file transfers stay open.
+In a terminal, use one `--exec` per command. This example waits for connections, starts a search, waits for replies and prints the results.
 
-Existing configurations with `ultrapeer: true` or `ultrapeer: false` keep their fixed roles as `"ultra"` or `"leaf"` on save. An explicit `mode` takes precedence. To opt in, set `"mode": "auto"` and remove `max_ultrapeer_connections` if you want the limit to follow the active role.
-
-### Remembered State
-
-Gnutonium also keeps a little state between runs:
-
-| Setting                | What it does                                                                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `state.peers`          | Peers Gnutonium can try again the next time it starts. You don't need to populate this manually; Gnutonium can bootstrap on its own. |
-| `state.servent_id_hex` | Your node's persistent Gnutella identity. Normally, don't touch it.                                                                  |
-
-## Shared Files and Downloads
-
-By default, Gnutonium uses:
-
-```text
-<data_dir>/downloads
-```
-
-for both:
-
-- files you want to share
-- downloads that have completed
-
-Partial downloads are kept in:
-
-```text
-<data_dir>/incomplete
-```
-
-Gnutonium keeps partial files across restarts, so interrupted downloads can resume later.
-
-When a download has a SHA1 URN, Gnutonium verifies the completed file before moving it into the downloads directory.
-
-## Commands
-
-### Basic Commands
-
-| Command                                  | What it does                                                                                                   |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `help`                                   | Shows the available commands.                                                                                  |
-| `status`                                 | Shows counts, configured mode, active role, TCP reachability, advertised address, uptime and role decision. |
-| `monitor [on\|off\|all\|downloads]`      | Controls live logging.                                                                                         |
-| `clear [searches\|downloads] [selector]` | Bare `clear` clears searches. Handles, ranges, and statuses select searches or downloads; see selectors below. |
-| `save`                                   | Writes the current configuration and remembered state to disk.                                                 |
-| `sleep [seconds]`                        | Pauses the command queue; defaults to zero. Nonnegative decimal seconds, including fractions, are accepted.    |
-| `quit` / `exit`                          | Shuts Gnutonium down cleanly.                                                                                  |
-
-### Peers and Networking
-
-| Command             | What it does                                                                  |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `peers`             | Lists your current connections. Connected peers get short names such as `p1`. |
-| `connect <ip:port>` | Connects to a peer and remembers it for future runs.                          |
-| `ping [ttl]`        | Sends a Gnutella ping.                                                        |
-| `blocked`           | Shows blocked IPv4 addresses.                                                 |
-| `block <ipv4>`      | Blocks an IPv4 address and disconnects matching peers.                        |
-| `unblock <ipv4>`    | Removes an address from the block list.                                       |
-
-### Searching
-
-Start a search with:
-
-```text
-query jazz piano
-```
-
-Useful search commands:
-
-| Command                     | What it does                                                                               |
-| --------------------------- | ------------------------------------------------------------------------------------------ |
-| `query <search terms...>`   | Starts a search.                                                                           |
-| `queries`                   | Lists search handles, result counts, and search terms.                                     |
-| `results [selector]`        | Shows results for all searches, or selected search handles, full IDs, ranges, or statuses. |
-| `info <selector>`           | Shows more information about a search result or download job.                              |
-| `magnet <selector>`         | Prints a magnet link for a search result.                                                  |
-| `browse <peerKey\|ip:port>` | Requests a peer's full shared-file list.                                                   |
-
-Each search gets an ID such as `q1`, `q2`, and so on.
-
-Search results also get numbers. Those numbers are what you pass to commands like `info`, `magnet`, and `download`.
-
-### Sharing and Downloads
-
-| Command                          | What it does                                                                                                                  |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `shares`                         | Shows the files you're currently sharing.                                                                                     |
-| `rescan`                         | Rescans the share directory and rebuilds the local share index.                                                               |
-| `download <selector> [destPath]` | Starts or updates a background download job. If no destination is given, Gnutonium chooses a path in the downloads directory. |
-| `downloads [selector]`           | Shows all download jobs, or only the selected handles, ranges, or statuses.                                                   |
-| `pause <selector>`               | Pauses a queued or active download without deleting the partial file.                                                         |
-| `resume <selector>`              | Requeues a paused or failed download.                                                                                         |
-| `remove <selector>`              | Removes a download job and deletes its incomplete file. Completed files are left alone.                                       |
-
-Searches and downloads are separate.
-
-If you run:
-
-```text
-clear
-```
-
-your search results disappear, but active and queued downloads keep running.
-
-Use:
-
-```text
-downloads
-```
-
-to see download progress, or:
-
-```text
-info d5
-```
-
-to inspect a particular job.
-
-## Selecting Multiple Targets
-
-Use commas for unions and inclusive ascending ranges:
-
-```text
-download 3,4,7
-download 3-7,12
-download 3, 4, 7
-remove d10 - d20
-pause active,queued
-resume failed,verification_failed
-clear complete
-clear searches q1-q3,q7
-downloads active,queued
-results q1,q3-q5
-info d2,failed
-magnet 3-7
-```
-
-Result selectors (`download`, `magnet`, and the result form of `info`) accept positive result numbers, lists, and ranges. They do not accept statuses or `all`. Search selectors (`results` and `clear searches`) accept `qN` handles, full search IDs as individual list items, handle ranges, `active`, `complete`, `failed`, and `all`. Full search IDs retain exact case matching and cannot be range endpoints.
-
-Download selectors (`pause`, `resume`, `remove`, `downloads`, `clear downloads`, and the download form of `info`) accept `dN` handles, lists, ranges, and these exact statuses:
-
-```text
-queued active paused verifying complete failed verification_failed
-```
-
-`failed` does not include `verification_failed`; `active` does not include `verifying`. Download commands also accept `all`, except `info`, where it would be ambiguous. `info` cannot mix result numbers and download jobs in one selection. A literal `|` is not selector syntax: use commas to combine statuses.
-
-`clear` chooses its domain from the syntax:
-
-| Form                                                                | Effect                                                  |
-| ------------------------------------------------------------------- | ------------------------------------------------------- |
-| `clear`                                                             | Clear all searches and results; downloads keep running. |
-| `clear q2` or `clear <full-search-id>`                              | Clear one search.                                       |
-| `clear q2-q5,q8`                                                    | Clear selected searches.                                |
-| `clear d5` or `clear d10-d20`                                       | Remove selected download jobs.                          |
-| `clear active` / `clear queued` / `clear failed` / `clear complete` | Remove downloads in exactly that status.                |
-| `clear downloads all`                                               | Remove all retained downloads.                          |
-| `clear searches active` or `clear searches all`                     | Explicitly select searches.                             |
-
-Unqualified status selectors choose downloads. Mixed search/download selections and `clear all` are rejected. Use the explicit forms to select all. **Clearing downloads uses the same operation as `remove`: it deletes incomplete files and preserves completed files.** There is no additional confirmation prompt.
-
-Ranges must repeat the prefix (`d10-d20`, not `d10-20`). Numbers and handle suffixes must be positive safe integers without signs, decimals, exponent notation, or leading zeros. Ranges skip missing IDs, including gaps left by removals; a range or status matching nothing succeeds without actions. An explicitly named missing target rejects the entire command before any action.
-
-Items retain their input order. Each range or status expands in numeric order, and repeated targets execute once. Even extremely large ranges only inspect retained entities. Commands resolve the whole selection from one snapshot. Later arrivals or status changes do not add targets to an executing batch. Owner behavior is preserved, including pause/resume no-ops for completed jobs.
-
-A destination is allowed only when a download selection resolves to one unique result:
-
-```text
-download 3 "music/live recording.flac"
-download 3,3 music/live\ recording.flac
-```
-
-`download 3 4` means result 3 with destination `4`; whitespace alone does not join targets. Commas and hyphens in query text, addresses, and destination paths retain their ordinary meaning. A quoted selector may contain a whole expression, such as `download "3, 4-7"`. Quote paths beginning with selector punctuation.
-
-After preflight, actions run sequentially. Runtime failures are reported per target and remaining targets continue; completed actions are not rolled back. Batch totals distinguish successes, detectable no-ops, and failures. Download totals count input results separately from newly created jobs because several results can merge into one job.
-
-## Tab Completion and Input Validation
-
-Press Tab to complete command names and aliases (`search` and `exit`), monitor modes, explicit `clear` domains, statuses, existing result numbers, search/download handles, connected peer handles for `browse`, and blocked addresses for `unblock`. Numbered handles sort numerically. Tab completes the current comma-separated member or ascending range endpoint and preserves text after the cursor. Multiple matches use ordinary readline behavior.
-
-Completion reads local snapshots only. It does not connect, search, read the filesystem, or run commands. Status keywords are offered even when no entities currently match. There is no destination-path or shell-option completion. Enter reparses against fresh state, so a removed target suggested earlier receives the same missing-target error as a typed ID.
-
-Command names, aliases, short handle prefixes, and keywords are case-insensitive. Query text and paths keep their case and content. Quoted strings and backslash escapes are supported. Submitted unfinished quotes, dangling escapes, surplus arguments, and malformed numbers now produce diagnostics instead of being silently accepted. During editing, incomplete quotes and escapes are normal and Tab prints no errors.
-
-`ping` accepts an optional integer TTL from 1 to 255. `sleep` accepts optional nonnegative decimal seconds, up to 2147483.647. The REPL and `--exec` share a command queue, including `sleep`. Errors do not stop later scripted commands. `quit` stops the queue and discards pending commands; Ctrl-C still interrupts a long command directly.
-
-## Common Workflows
-
-### Search for Something and Download It
-
-A typical session looks like this:
-
-```text
-query jazz piano
-results
-info 1
-download 1
-downloads
-```
-
-`query` starts the search.
-
-`results` shows what came back.
-
-`info 1` lets you inspect result 1 before downloading it.
-
-`download 1` creates a background download job.
-
-`downloads` shows its progress.
-
-### Run Several Searches at Once
-
-You don't have to wait for one search to finish before starting another:
-
-```text
-query jazz piano
-query ambient techno
-```
-
-Then:
-
-```text
-queries
-```
-
-might show searches such as `q1` and `q2`.
-
-To inspect just one of them:
-
-```text
-results q1
-```
-
-Then download any result using its result number:
-
-```text
-info 1
-download 1
-```
-
-When you're done with a search:
-
-```text
-clear q1
-```
-
-Or clear all searches:
-
-```text
-clear
-```
-
-Clearing a search does not cancel downloads that were started from it.
-
-### Browse Everything a Host Is Sharing
-
-Search results tell you which host returned them.
-
-If a result came from:
-
-```text
-198.51.100.25:6346
-```
-
-you can ask that host for its complete shared library:
-
-```text
-browse 198.51.100.25:6346
-```
-
-If you're already connected to the host, you can use its short peer ID instead:
-
-```text
-peers
-browse p1
-```
-
-### Remember a Peer
-
-If you know a peer you want Gnutonium to reconnect to later:
-
-```text
-connect 203.0.113.10:6346
-save
-```
-
-The address will be stored in `state.peers` and tried again on future runs.
-
-You normally don't need to maintain a peer list yourself; Gnutonium can discover peers through the normal Gnutella bootstrap process.
-
-### Watch Download Activity Without All the Noise
-
-For general live logs:
-
-```text
-monitor on
-```
-
-or:
-
-```text
-monitor all
-```
-
-To focus specifically on downloads:
-
-```text
-monitor downloads
-```
-
-This shows things such as:
-
-- downloads starting and finishing
-- retries
-- transfer failures
-- download-manager errors
-
-while hiding most peer traffic and handshake noise.
-
-Normal commands still work:
-
-```text
-peers
-downloads
-info d5
-```
-
-To turn live logging off:
-
-```text
-monitor off
-```
-
-Running bare:
-
-```text
-monitor
-```
-
-toggles monitoring between off and the normal general-monitoring mode.
-
-Your `config.log_ignore` settings still apply.
-
-## Scripted Usage
-
-The interactive CLI is convenient for humans, but commands can also be supplied ahead of time with repeated `--exec` flags.
-
-For example:
-
-```bash
-gnutonium run --config gnutella.json \
-  --exec 'status' \
-  --exec 'query hello world' \
-  --exec 'sleep 2' \
+```sh
+gnutonium run \
+  --exec 'sleep 5' \
+  --exec 'search linux iso' \
+  --exec 'sleep 5' \
   --exec 'results' \
   --exec 'quit'
 ```
 
-This is useful for smoke tests, demos, and simple automation.
-
-Most interactive commands work through `--exec`, including commands that target individual searches:
-
-```bash
-gnutonium run --config gnutella.json \
-  --exec 'query jazz piano' \
-  --exec 'sleep 2' \
-  --exec 'results q1' \
-  --exec 'clear q1' \
-  --exec 'quit'
-```
-
-## Where to Go Next
-
-For the shortest possible path from installation to your first working Gnutella session, read [QUICKSTART.md](QUICKSTART.md).
-
-If you want to embed or control Gnutonium from code rather than through the terminal, read [DEVELOPER.md](DEVELOPER.md).
+Increase the waits if connections or results take longer. `sleep` accepts fractions of a second. Commands run in order, even after an error. End with `quit` if you want Gnutonium to close.

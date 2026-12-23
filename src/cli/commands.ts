@@ -48,7 +48,10 @@ export type CommandDefinition = {
   domains: Domain[];
   parse: (args: Token[]) => ParsedCommand;
 };
-function invalid(args: Token[], message = "invalid arguments"): never {
+function invalid(
+  args: Token[],
+  message = "missing or empty argument",
+): never {
   throw new CommandError({
     message,
     span: { start: args[0]?.start ?? 0, end: args.at(-1)?.end ?? 0 },
@@ -57,7 +60,7 @@ function invalid(args: Token[], message = "invalid arguments"): never {
 }
 function count(args: Token[], min: number, max = min): void {
   if (args.length < min) invalid(args);
-  if (args.length > max) invalid(args.slice(max), "surplus arguments");
+  if (args.length > max) invalid(args.slice(max), "too many arguments");
 }
 function noArgs(
   name: Extract<
@@ -128,7 +131,7 @@ function parseClear(args: Token[]): ParsedCommand {
   )
     invalid(
       args,
-      "clear all is ambiguous; use clear searches all or clear downloads all",
+      'choose "clear searches all" or "clear downloads all".\n  Clearing downloads deletes incomplete files.',
     );
   count(input.rest, 0);
   return {
@@ -142,7 +145,10 @@ function parseInfo(args: Token[]): ParsedCommand {
   count(input.rest, 0);
   const domain = inferDomain(input.value, true);
   if (domain === "searches")
-    invalid(args, "info expects results or downloads");
+    invalid(
+      args,
+      "use a result number or download ID, e.g. info 3 or info d1",
+    );
   return { name: "info", selector: parseSelector(input, domain, false) };
 }
 function parseDownload(args: Token[]): ParsedCommand {
@@ -169,7 +175,7 @@ function parseMonitor(args: Token[]): ParsedCommand {
     mode === "downloads"
   )
     return { name: "monitor", mode };
-  return invalid(args, "invalid monitor mode");
+  return invalid(args, "choose on, off, all or downloads");
 }
 function parsePing(args: Token[]): ParsedCommand {
   count(args, 0, 1);
@@ -188,10 +194,7 @@ function parseSleep(args: Token[]): ParsedCommand {
     !Number.isFinite(seconds) ||
     seconds * 1000 > 2147483647
   )
-    invalid(
-      args,
-      "sleep expects nonnegative seconds (at most 2147483.647)",
-    );
+    invalid(args, "enter a delay between 0 and 2147483.647 seconds");
   return { name: "sleep", seconds };
 }
 function definition(
@@ -205,207 +208,217 @@ function definition(
 ): CommandDefinition {
   return { name, usage, description, form, parse, domains, aliases };
 }
-export const COMMANDS: CommandDefinition[] = [
-  definition(
-    "help",
-    "help",
-    "Show commands and selector rules.",
-    "none",
-    noArgs("help"),
-  ),
-  definition(
-    "status",
-    "status",
-    "Show current status.",
-    "none",
-    noArgs("status"),
-  ),
-  definition(
-    "peers",
-    "peers",
-    "List connected peers.",
-    "none",
-    noArgs("peers"),
-  ),
-  definition(
-    "blocked",
-    "blocked",
-    "List blocked IPs.",
-    "none",
-    noArgs("blocked"),
-  ),
-  definition(
-    "shares",
-    "shares",
-    "List shared files.",
-    "none",
-    noArgs("shares"),
-  ),
-  definition(
-    "queries",
-    "queries",
-    "List searches.",
-    "none",
-    noArgs("queries"),
-  ),
-  definition(
-    "rescan",
-    "rescan",
-    "Refresh shared files.",
-    "none",
-    noArgs("rescan"),
-  ),
-  definition(
-    "save",
-    "save",
-    "Save configuration.",
-    "none",
-    noArgs("save"),
-  ),
-  definition(
-    "quit",
-    "quit",
-    "Shut down and discard pending commands.",
-    "none",
-    noArgs("quit"),
-    [],
-    ["exit"],
-  ),
-  definition(
-    "query",
-    "query <search terms...>",
-    "Start a search.",
-    "text",
-    (args) => {
-      const text = args.map((t) => t.value).join(" ");
-      if (!text.trim()) invalid(args);
-      return { name: "query", text };
-    },
-    [],
-    ["search"],
-  ),
-  definition(
-    "browse",
-    "browse <peerKey|ip:port>",
-    "Browse a peer.",
-    "address",
-    address("browse"),
-  ),
-  definition(
-    "connect",
-    "connect <ip:port>",
-    "Connect and remember a peer.",
-    "address",
-    address("connect"),
-  ),
-  definition(
-    "block",
-    "block <ipv4>",
-    "Block an IP.",
-    "address",
-    address("block"),
-  ),
-  definition(
-    "unblock",
-    "unblock <ipv4>",
-    "Unblock an IP.",
-    "address",
-    address("unblock"),
-  ),
-  definition(
-    "ping",
-    "ping [ttl]",
-    "Ping with TTL 1–255.",
-    "number",
-    parsePing,
-  ),
-  definition(
-    "sleep",
-    "sleep [seconds]",
-    "Wait; fractional seconds are allowed.",
-    "number",
-    parseSleep,
-  ),
-  definition(
-    "monitor",
-    "monitor [on|off|all|downloads]",
-    "Toggle or select live logging.",
-    "monitor",
-    parseMonitor,
-  ),
-  definition(
-    "download",
-    "download <selector> [destPath]",
-    "Queue results; a destination requires one unique result.",
-    "selector",
-    parseDownload,
-    ["results"],
-  ),
-  definition(
-    "pause",
-    "pause <selector>",
-    "Pause downloads.",
-    "selector",
-    selection("pause", "downloads"),
-    ["downloads"],
-  ),
-  definition(
-    "resume",
-    "resume <selector>",
-    "Resume downloads.",
-    "selector",
-    selection("resume", "downloads"),
-    ["downloads"],
-  ),
-  definition(
-    "remove",
-    "remove <selector>",
-    "Forget downloads; delete incomplete files, preserve completed files.",
-    "selector",
-    selection("remove", "downloads"),
-    ["downloads"],
-  ),
-  definition(
-    "clear",
-    "clear [searches|downloads] [selector]",
-    "Bare clear clears searches. Statuses mean downloads; download clearing is remove.",
-    "selector",
-    parseClear,
-    ["searches", "downloads"],
-  ),
-  definition(
-    "results",
-    "results [selector]",
-    "Show selected searches; defaults to all.",
-    "selector",
-    selection("results", "searches", true),
-    ["searches"],
-  ),
-  definition(
-    "downloads",
-    "downloads [selector]",
-    "Show selected downloads; defaults to all.",
-    "selector",
-    selection("downloads", "downloads", true),
-    ["downloads"],
-  ),
-  definition(
-    "info",
-    "info <selector>",
-    "Inspect results or downloads; all is ambiguous and unavailable.",
-    "selector",
-    parseInfo,
-    ["results", "downloads"],
-  ),
-  definition(
-    "magnet",
-    "magnet <selector>",
-    "Print result magnet links.",
-    "selector",
-    selection("magnet", "results"),
-    ["results"],
-  ),
-];
+const commandGroups: Record<string, CommandDefinition[]> = {
+  "Find files": [
+    definition(
+      "query",
+      "query <words>",
+      "Search for files, e.g. search linux iso.",
+      "text",
+      (args) => {
+        const text = args.map((t) => t.value).join(" ");
+        if (!text.trim()) invalid(args);
+        return { name: "query", text };
+      },
+      [],
+      ["search"],
+    ),
+    definition(
+      "queries",
+      "queries",
+      "List searches and result counts.",
+      "none",
+      noArgs("queries"),
+    ),
+    definition(
+      "results",
+      "results [search]",
+      "Show all matches or one search (results q1).",
+      "selector",
+      selection("results", "searches", true),
+      ["searches"],
+    ),
+    definition(
+      "info",
+      "info <number or ID>",
+      "Inspect a result (info 3) or a download (info d1).",
+      "selector",
+      parseInfo,
+      ["results", "downloads"],
+    ),
+    definition(
+      "magnet",
+      "magnet <number>",
+      "Get a link to a result, e.g. magnet 3.",
+      "selector",
+      selection("magnet", "results"),
+      ["results"],
+    ),
+    definition(
+      "clear",
+      "clear [ID or status]",
+      "Clear searches or remove downloads (see below).",
+      "selector",
+      parseClear,
+      ["searches", "downloads"],
+    ),
+  ],
+  "Manage downloads": [
+    definition(
+      "download",
+      "download <number> [path]",
+      "Queue a result, e.g. download 3.",
+      "selector",
+      parseDownload,
+      ["results"],
+    ),
+    definition(
+      "downloads",
+      "downloads [ID or status]",
+      "Check progress, e.g. downloads active.",
+      "selector",
+      selection("downloads", "downloads", true),
+      ["downloads"],
+    ),
+    definition(
+      "pause",
+      "pause <download>",
+      "Pause a download and keep the partial file.",
+      "selector",
+      selection("pause", "downloads"),
+      ["downloads"],
+    ),
+    definition(
+      "resume",
+      "resume <download>",
+      "Continue a download or retry a failed one.",
+      "selector",
+      selection("resume", "downloads"),
+      ["downloads"],
+    ),
+    definition(
+      "remove",
+      "remove <download>",
+      "Remove from the list. Delete incomplete files.",
+      "selector",
+      selection("remove", "downloads"),
+      ["downloads"],
+    ),
+  ],
+  "Share and connect": [
+    definition(
+      "shares",
+      "shares",
+      "List the files you share.",
+      "none",
+      noArgs("shares"),
+    ),
+    definition(
+      "rescan",
+      "rescan",
+      "Check your shared folder for changes.",
+      "none",
+      noArgs("rescan"),
+    ),
+    definition(
+      "peers",
+      "peers",
+      "List connected peers and their IDs.",
+      "none",
+      noArgs("peers"),
+    ),
+    definition(
+      "browse",
+      "browse <peer>",
+      "List files from a peer, e.g. browse p1.",
+      "address",
+      address("browse"),
+    ),
+    definition(
+      "connect",
+      "connect <ip:port>",
+      "Connect to a peer and remember its address.",
+      "address",
+      address("connect"),
+    ),
+    definition(
+      "ping",
+      "ping [ttl]",
+      "Ask peers to reply. Set the hop limit to 1–255.",
+      "number",
+      parsePing,
+    ),
+    definition(
+      "block",
+      "block <ip>",
+      "Disconnect and block an IPv4 address.",
+      "address",
+      address("block"),
+    ),
+    definition(
+      "blocked",
+      "blocked",
+      "List blocked addresses.",
+      "none",
+      noArgs("blocked"),
+    ),
+    definition(
+      "unblock",
+      "unblock <ip>",
+      "Allow connections to that address again.",
+      "address",
+      address("unblock"),
+    ),
+  ],
+  Session: [
+    definition(
+      "status",
+      "status",
+      "Check connections, sharing and search activity.",
+      "none",
+      noArgs("status"),
+    ),
+    definition(
+      "monitor",
+      "monitor [mode]",
+      "Show live activity. Choose on, downloads or off.",
+      "monitor",
+      parseMonitor,
+    ),
+    definition(
+      "save",
+      "save",
+      "Save settings and remembered peers.",
+      "none",
+      noArgs("save"),
+    ),
+    definition(
+      "sleep",
+      "sleep [seconds]",
+      "Wait before the next command, e.g. sleep 0.5.",
+      "number",
+      parseSleep,
+    ),
+    definition(
+      "help",
+      "help",
+      "Show these commands.",
+      "none",
+      noArgs("help"),
+    ),
+    definition(
+      "quit",
+      "quit",
+      "Close Gnutonium.",
+      "none",
+      noArgs("quit"),
+      [],
+      ["exit"],
+    ),
+  ],
+};
+export const COMMANDS = Object.values(commandGroups).flat();
+
 export function findCommand(name: string): CommandDefinition | undefined {
   return COMMANDS.find(
     (command) =>
@@ -413,18 +426,36 @@ export function findCommand(name: string): CommandDefinition | undefined {
       command.aliases.includes(name.toLowerCase()),
   );
 }
+
+function helpRow(label: string, description: string): string {
+  return `  ${label.padEnd(26)}${description}`;
+}
+
 export function commandHelp(): string {
+  const sections = Object.entries(commandGroups).map(
+    ([title, commands]) => {
+      const rows = commands.map(({ usage, aliases, description }) =>
+        helpRow([usage, ...aliases].join(" / "), description),
+      );
+      return [title, ...rows].join("\n");
+    },
+  );
   return [
-    ...COMMANDS.map(
-      (c) =>
-        `${c.usage}${c.aliases.length ? ` (${c.aliases.join(", ")})` : ""}\n  ${c.description}`,
-    ),
-    "Selectors: 3,4,7 or 3-7,12; d10-d20; q1-q3,q7. Commas form unions; whitespace alone does not.",
-    "Download statuses: queued, active, paused, verifying, complete, failed, verification_failed (exact matches).",
-    "Search statuses: active, complete, failed. Full search IDs are single list items, never range endpoints.",
-    "Use all for a declared domain; clear all is ambiguous: use clear downloads all or clear searches all.",
-    "Ranges skip missing IDs; empty ranges/statuses are no-ops. Missing explicit IDs reject the whole command.",
-    "Ranges/keywords expand in numeric order; unions preserve item order and deduplicate targets.",
-    "Download clearing deletes incomplete files and preserves completed files. Bare clear only clears searches.",
-  ].join("\n");
+    ...sections,
+    [
+      "Examples",
+      helpRow("download 1,3-5", "Download results 1, 3, 4 and 5."),
+      helpRow("results q1,q3", "Show matches for two searches."),
+      helpRow("pause d1-d3", "Pause downloads d1 through d3."),
+      helpRow("resume paused", "Continue all paused downloads."),
+      helpRow("clear", "Close all searches. Downloads keep running."),
+      helpRow("clear q1", "Close just search q1."),
+      helpRow(
+        "clear complete",
+        "Clear download history for finished files.",
+      ),
+    ].join("\n"),
+    "Clearing downloads deletes incomplete files. Finished files stay on disk.",
+    "Press Tab to complete commands, IDs and statuses.",
+  ].join("\n\n");
 }

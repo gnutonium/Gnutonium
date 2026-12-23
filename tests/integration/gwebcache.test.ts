@@ -187,3 +187,28 @@ test("native cache HTTP transport connects to the pinned address and preserves H
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("invalid cache HTTP status rejects the request without escaping the response handler", async () => {
+  const server = net.createServer((socket) => {
+    socket.once("data", () =>
+      socket.end(
+        "HTTP/1.1 600 Invalid\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+      ),
+    );
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", resolve),
+  );
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    await expect(
+      requestPinnedCache(
+        new URL(`http://cache.invalid:${port}/`),
+        "127.0.0.1",
+        { signal: AbortSignal.timeout(2000) },
+      ),
+    ).rejects.toThrow();
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

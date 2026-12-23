@@ -173,7 +173,7 @@ test("range gaps and empty keywords are successful no-ops", async () => {
     (await f.run("remove d4-d9007199254740991,failed")).failures,
   ).toBe(0);
   expect(f.calls).toEqual([]);
-  expect(f.logs).toEqual(["no matching downloads; no actions taken"]);
+  expect(f.logs).toEqual(["No matching downloads."]);
 });
 test("destinations require one unique result; input results and created jobs have separate totals", async () => {
   const f = fixture();
@@ -183,7 +183,7 @@ test("destinations require one unique result; input results and created jobs hav
   const second = await f.run("download 1-3");
   expect(second.successes).toBe(3);
   expect(second.createdJobs).toEqual([]);
-  expect(f.logs.at(-1)).toContain("3 input results, 0 created jobs");
+  expect(f.logs.at(-1)).toContain("3 results, 0 new downloads");
 });
 test("clear download forms and remove delegate identically; bare clear touches searches only", async () => {
   const a = fixture();

@@ -89,7 +89,11 @@ export class SearchService {
     if (state?.summary.status !== "active") return;
     for (const result of args[1].results) {
       if (!this.sessions.has(args[0].queryIdHex)) break;
-      state.results.ingest(args[0], { ...args[1], results: [result] });
+      state.results.ingest(
+        args[0],
+        { ...args[1], results: [result] },
+        args[2],
+      );
     }
   }
 

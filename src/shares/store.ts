@@ -5,7 +5,7 @@ import {
   serializeShareCatalogManifest,
   type ShareCatalogEntry,
 } from ".";
-import { ensureDir, fileExists } from "../shared";
+import { ensureDir, fileExists, writeAtomicText } from "../shared";
 
 const SHARE_INDEX_FILENAME = "share-index.json";
 const shareIndexWriteQueues = new Map<string, Promise<void>>();
@@ -14,10 +14,6 @@ export type ShareIndexEntry = ShareCatalogEntry;
 
 function shareIndexPath(dataDir: string): string {
   return path.join(dataDir, SHARE_INDEX_FILENAME);
-}
-
-function shareIndexTmpPath(file: string): string {
-  return `${file}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
 }
 
 async function queueShareIndexWrite(
@@ -60,12 +56,6 @@ export async function writeShareIndex(
   // Enter the queue before the first await so a later save cannot overtake us.
   await queueShareIndexWrite(file, async () => {
     await ensureDir(dataDir);
-    const tmp = shareIndexTmpPath(file);
-    try {
-      await fsp.writeFile(tmp, JSON.stringify(manifest, null, 2));
-      await fsp.rename(tmp, file);
-    } finally {
-      await fsp.unlink(tmp).catch(() => void 0);
-    }
+    await writeAtomicText(file, JSON.stringify(manifest, null, 2));
   });
 }

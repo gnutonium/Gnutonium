@@ -3,7 +3,13 @@ import fsp from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { directDownloadAttempts, type DirectDownloadAttempt } from ".";
-import { ensureDir, errMsg, fileExists, toBuffer } from "../shared";
+import {
+  ensureDir,
+  errMsg,
+  fileExists,
+  isRoutableIpv4,
+  toBuffer,
+} from "../shared";
 import type { SearchHit } from "../types";
 import {
   buildGetRequest,
@@ -38,7 +44,7 @@ function downloadOptions(
 ): TransferOptions {
   return {
     ...options,
-    expectedSize: options.expectedSize ?? (hit.fileSize || undefined),
+    expectedSize: options.expectedSize ?? hit.fileSize,
   };
 }
 
@@ -170,6 +176,20 @@ export async function directDownloadViaRequest(
   });
 }
 
+function checkDownloadAddress(
+  transfers: TransferService,
+  hit: SearchHit,
+): void {
+  // Old queues lack referral provenance. Only dial a local endpoint when
+  // the original reporting connection was allowed to refer it.
+  if (
+    (!isRoutableIpv4(hit.remoteHost) && !hit.localReferral) ||
+    transfers.config().blockedIps.includes(hit.remoteHost) ||
+    transfers.deps.address.isSelfPeer(hit.remoteHost, hit.remotePort)
+  )
+    throw new Error("disallowed direct download address");
+}
+
 /** Download a hit directly with URN-to-index fallback. */
 export async function directDownload(
   transfers: TransferService,
@@ -178,6 +198,7 @@ export async function directDownload(
   options: TransferOptions = {},
 ): Promise<HttpDownloadResult> {
   throwIfAborted(options.signal);
+  checkDownloadAddress(transfers, hit);
   const existing = await existingDownloadBytes(destPath);
 
   const errors: string[] = [];

@@ -57,3 +57,19 @@ test("retention runs during maintenance without renumbering retained hits", () =
   search.ingest(origin, hit);
   expect(search.resolve(1006)!.fileName).toBe("alpha.txt");
 });
+
+test("result bursts are bounded before the next maintenance tick", () => {
+  let next = 1;
+  const search = new SearchResults(
+    () => {},
+    () => next++,
+  );
+  const hit = packet();
+  for (let i = 0; i < 2000; i++) search.ingest(origin, hit);
+  expect(search.count).toBeLessThanOrEqual(1024);
+  expect(search.resolve(1)).toBeUndefined();
+  hit.results[0]!.metadata = ["m".repeat(512 * 1024)];
+  for (let i = 0; i < 12; i++) search.ingest(origin, hit);
+  expect(search.count).toBeLessThanOrEqual(8);
+  expect(search.resolve(2012)).toBeDefined();
+});

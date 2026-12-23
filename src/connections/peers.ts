@@ -1,3 +1,4 @@
+import { isAllowedPeerReferral } from "../discovery/addresses";
 import {
   errMsg,
   normalizeIpv4,
@@ -40,26 +41,16 @@ export function peerBrowseTarget(
   connections: PeerConnections,
   peer: Peer,
 ): string | undefined {
-  const fromListenIp = peer.capabilities.listenIp;
-  if (
-    fromListenIp &&
-    !connections.deps.address.isSelfPeer(
-      fromListenIp.host,
-      fromListenIp.port,
-    )
-  ) {
-    return `${fromListenIp.host}:${fromListenIp.port}`;
-  }
-
   const candidates = [
-    peer.dialTarget,
-    peer.outbound ? peer.remoteLabel : undefined,
-    peer.remoteLabel,
+    peer.capabilities.listenIp,
+    parsePeer(peer.dialTarget || ""),
+    parsePeer(peer.remoteLabel),
   ];
-  for (const candidate of candidates) {
-    const parsed = parsePeer(candidate || "");
+  for (const parsed of candidates) {
     if (
       !parsed ||
+      !isAllowedPeerReferral(parsed.host, peer.socket.remoteAddress) ||
+      isBlockedHost(connections, parsed.host) ||
       connections.deps.address.isSelfPeer(parsed.host, parsed.port)
     )
       continue;

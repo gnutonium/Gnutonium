@@ -95,6 +95,7 @@ async function withPartialServer(
         resultNo: 1,
         queryIdHex: "aa".repeat(16),
         queryHops: 1,
+        localReferral: true,
         remoteHost: "127.0.0.1",
         remotePort: port,
         speedKBps: 256,

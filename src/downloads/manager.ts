@@ -64,6 +64,7 @@ function sourceKey(
 function sourceFromHit(hit: SearchHit, id: string): DownloadSource {
   return {
     id,
+    ...(hit.localReferral ? { localReferral: true } : {}),
     resultNo: hit.resultNo,
     queryIdHex: hit.queryIdHex,
     queryHops: hit.queryHops,
@@ -88,6 +89,7 @@ function sourceFromHit(hit: SearchHit, id: string): DownloadSource {
 
 function hitFromSource(source: DownloadSource): SearchHit {
   return {
+    ...(source.localReferral ? { localReferral: true } : {}),
     resultNo: source.resultNo,
     queryIdHex: source.queryIdHex,
     queryHops: source.queryHops,
@@ -121,7 +123,7 @@ async function fileSize(filePath: string): Promise<number | undefined> {
     return (await fsp.stat(filePath)).size;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return undefined;
+    if (code === "ENOENT" || code === "ENAMETOOLONG") return undefined;
     throw error;
   }
 }
@@ -146,7 +148,6 @@ export class DownloadManager {
   private loadPromise: Promise<void> | null = null;
   private savePromise: Promise<void> = Promise.resolve();
   private active = new Map<string, ActiveDownload>();
-  private removing = new Set<string>();
   private wakeTimer?: NodeJS.Timeout;
   private running = false;
 
@@ -225,7 +226,7 @@ export class DownloadManager {
     this.cancelWake();
     for (const [jobId, active] of this.active) {
       const job = this.jobById(jobId);
-      if (job) {
+      if (job?.status === "active" || job?.status === "verifying") {
         job.status = "queued";
         job.activeSourceId = undefined;
         job.updatedAt = ts();
@@ -252,11 +253,13 @@ export class DownloadManager {
     destOverride?: string,
   ): Promise<DownloadJob> {
     await this.ensureLoaded();
+    if (!hit.fileName || !hit.remotePort)
+      throw new Error("invalid download source");
     const job =
       this.findMergeTarget(hit) ||
       (await this.createJob(hit, destOverride));
     this.addSource(job, hit);
-    if (!terminalStatus(job.status) && job.status !== "paused") {
+    if (job.status === "failed" && this.canRetry(job)) {
       job.status = "queued";
       job.error = undefined;
     }
@@ -278,7 +281,7 @@ export class DownloadManager {
   async pause(jobId: string): Promise<DownloadJob> {
     await this.ensureLoaded();
     const job = this.requireJob(jobId);
-    if (job.status !== "complete") {
+    if (!terminalStatus(job.status)) {
       job.status = "paused";
       job.error = undefined;
       job.updatedAt = ts();
@@ -299,7 +302,12 @@ export class DownloadManager {
   async resume(jobId: string): Promise<DownloadJob> {
     await this.ensureLoaded();
     const job = this.requireJob(jobId);
-    if (job.status === "complete") return cloneJob(job);
+    if (
+      job.status === "complete" ||
+      job.status === "active" ||
+      job.status === "verifying"
+    )
+      return cloneJob(job);
     if (job.status === "verification_failed") {
       await fsp.rm(job.incompletePath, { force: true });
       job.bytesCompleted = 0;
@@ -328,12 +336,20 @@ export class DownloadManager {
   async remove(jobId: string): Promise<void> {
     await this.ensureLoaded();
     const job = this.requireJob(jobId);
-    this.removing.add(job.id);
     this.active.get(job.id)?.controller.abort();
     this.doc.jobs = this.doc.jobs.filter(
       (candidate) => candidate.id !== job.id,
     );
-    await fsp.rm(job.incompletePath, { force: true });
+    // A download resumed in place can finish at the partial file's path.
+    if (job.status !== "complete") {
+      try {
+        await fsp.rm(job.incompletePath, { force: true });
+      } catch (error) {
+        // Older queues can contain impossible paths from long remote names.
+        if ((error as NodeJS.ErrnoException).code !== "ENAMETOOLONG")
+          throw error;
+      }
+    }
     await this.save();
     this.deps.emit({
       type: "DOWNLOAD_REMOVED",
@@ -358,13 +374,15 @@ export class DownloadManager {
     const destPath = destOverride
       ? path.resolve(destOverride)
       : await this.nextDefaultDestPath(hit.fileName);
-    const incompletePath =
-      destOverride && (await fileExists(destPath))
-        ? destPath
-        : path.join(
-            this.deps.config().incompleteDownloadsDir,
-            `${id}-${safeFileName(hit.fileName)}.part`,
-          );
+    const resume =
+      destOverride &&
+      (await this.canResumeInPlace(destPath, hit.fileSize));
+    const incompletePath = resume
+      ? destPath
+      : path.join(
+          this.deps.config().incompleteDownloadsDir,
+          `${id}-${safeFileName(hit.fileName)}.part`,
+        );
     const job: DownloadJob = {
       id,
       status: "queued",
@@ -383,13 +401,46 @@ export class DownloadManager {
     return job;
   }
 
+  private async canResumeInPlace(
+    destPath: string,
+    expected: number,
+  ): Promise<boolean> {
+    const entry = await fsp
+      .lstat(destPath)
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      });
+    if (
+      this.doc.jobs.some(
+        (job) =>
+          job.destPath === destPath || job.incompletePath === destPath,
+      )
+    )
+      throw new Error("destination already belongs to another download");
+    if (!entry) return false;
+    // An in-place partial may be truncated on restart or deleted on remove.
+    if (!entry.isFile() || entry.nlink !== 1 || entry.size >= expected)
+      throw new Error(
+        "choose a new path or a shorter regular partial file",
+      );
+    return true;
+  }
+
   private addSource(job: DownloadJob, hit: SearchHit): void {
-    const existingKeys = new Set(
-      job.sources.map((source) => sourceKey(source)),
+    const key = sourceKey(hit);
+    const existing = job.sources.find(
+      (source) => sourceKey(source) === key,
     );
-    const candidate = sourceFromHit(hit, `s${job.sources.length + 1}`);
-    if (!existingKeys.has(sourceKey(candidate)))
-      job.sources.push(candidate);
+    if (!existing)
+      job.sources.push(sourceFromHit(hit, `s${job.sources.length + 1}`));
+    else if (hit.localReferral && !existing.localReferral) {
+      // A fresh local search can restore a LAN source saved by an older client.
+      existing.localReferral = true;
+      existing.needsPush = hit.needsPush;
+      existing.cooldownUntil = undefined;
+      existing.failuresWithoutProgress = 0;
+    }
     job.urns = unique([...job.urns, ...(hit.urns || [])]);
     if (!job.sha1Urn && hit.sha1Urn) job.sha1Urn = hit.sha1Urn;
   }
@@ -529,7 +580,7 @@ export class DownloadManager {
     source.cooldownUntil = undefined;
     source.lastAttemptAt = job.updatedAt;
     source.lastError = undefined;
-    void this.save();
+    void this.save().catch(this.deps.onError);
     this.deps.emit({
       type: "DOWNLOAD_STARTED",
       at: ts(),
@@ -552,7 +603,6 @@ export class DownloadManager {
       await this.transferJob(jobId, sourceId, controller.signal);
     } finally {
       this.active.delete(jobId);
-      this.removing.delete(jobId);
       this.schedule();
     }
   }
@@ -570,10 +620,13 @@ export class DownloadManager {
       await ensureDir(path.dirname(job.incompletePath));
       startBytes = (await fileSize(job.incompletePath)) ?? 0;
       const mode = await this.transferFromSource(job, source, signal);
-      if (this.removing.has(job.id) || job.status === "paused") return;
-      await this.completeJob(job, source, mode);
+      if (signal.aborted) return;
+      await this.completeJob(job, source, mode, signal);
     } catch (error) {
-      if (this.shouldIgnoreTransferFailure(job)) return;
+      if (signal.aborted || terminalStatus(job.status)) {
+        if (!signal.aborted) this.deps.onError(error);
+        return;
+      }
       await this.failSource(job, source, error, startBytes);
     }
   }
@@ -589,12 +642,6 @@ export class DownloadManager {
     return job && source ? { job, source } : undefined;
   }
 
-  private shouldIgnoreTransferFailure(job: DownloadJob): boolean {
-    return (
-      !this.running || this.removing.has(job.id) || job.status === "paused"
-    );
-  }
-
   private async transferFromSource(
     job: DownloadJob,
     source: DownloadSource,
@@ -602,7 +649,7 @@ export class DownloadManager {
   ): Promise<DownloadTransferMode> {
     const hit = hitFromSource(source);
     const options: TransferOptions = {
-      expectedSize: job.fileSize || undefined,
+      expectedSize: job.fileSize,
       signal,
       onProgress: ({ bytesCompleted }) => {
         job.bytesCompleted = bytesCompleted;
@@ -646,14 +693,17 @@ export class DownloadManager {
     job: DownloadJob,
     source: DownloadSource,
     mode: DownloadTransferMode,
+    signal: AbortSignal,
   ): Promise<void> {
     job.status = "verifying";
     job.activeSourceId = undefined;
     job.updatedAt = ts();
     await this.save();
-    if (await this.rejectSizeMismatch(job, source)) return;
+    signal.throwIfAborted();
+    if (await this.rejectSizeMismatch(job, source, signal)) return;
     if (this.deps.config().verifyDownloads && job.sha1Urn) {
       const ok = await verifySha1Urn(job.incompletePath, job.sha1Urn);
+      signal.throwIfAborted();
       if (!ok) {
         job.status = "verification_failed";
         job.error = "SHA1 verification failed";
@@ -674,6 +724,7 @@ export class DownloadManager {
     const finalPath = inPlace
       ? path.resolve(job.destPath)
       : await this.availableFinalPath(job.destPath);
+    signal.throwIfAborted();
     if (!inPlace) await moveFile(job.incompletePath, finalPath);
     job.destPath = finalPath;
     job.bytesCompleted = (await fileSize(finalPath)) ?? job.fileSize;
@@ -701,9 +752,10 @@ export class DownloadManager {
   private async rejectSizeMismatch(
     job: DownloadJob,
     source: DownloadSource,
+    signal: AbortSignal,
   ): Promise<boolean> {
-    if (job.fileSize <= 0) return false;
     const actualBytes = (await fileSize(job.incompletePath)) ?? 0;
+    signal.throwIfAborted();
     job.bytesCompleted = actualBytes;
     if (actualBytes === job.fileSize) return false;
     source.failuresWithoutProgress = this.deps.config().downloadRetryLimit;
@@ -729,6 +781,13 @@ export class DownloadManager {
     }
   }
 
+  private canRetry(job: DownloadJob): boolean {
+    const limit = this.deps.config().downloadRetryLimit;
+    return job.sources.some(
+      (source) => source.failuresWithoutProgress < limit,
+    );
+  }
+
   private async failSource(
     job: DownloadJob,
     source: DownloadSource,
@@ -740,18 +799,16 @@ export class DownloadManager {
     source.cooldownUntil =
       this.deps.now() + this.deps.config().downloadRetryBackoffSec * 1000;
     job.activeSourceId = undefined;
-    job.bytesCompleted = (await fileSize(job.incompletePath)) ?? 0;
+    const completed = (await fileSize(job.incompletePath)) ?? 0;
+    if (this.active.get(job.id)?.controller.signal.aborted) return;
+    job.bytesCompleted = completed;
     if (startBytes !== undefined) {
       source.failuresWithoutProgress =
         job.bytesCompleted > startBytes
           ? 0
           : source.failuresWithoutProgress + 1;
     }
-    const canRetry = job.sources.some(
-      (candidate) =>
-        candidate.failuresWithoutProgress <
-        this.deps.config().downloadRetryLimit,
-    );
+    const canRetry = this.canRetry(job);
     job.status = canRetry ? "queued" : "failed";
     job.error = canRetry ? undefined : message;
     job.updatedAt = ts();

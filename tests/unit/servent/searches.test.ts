@@ -76,3 +76,16 @@ test("clearing one search drops late hits while other searches and relays contin
     expect(node.getSearches().map((search) => search.id)).toEqual([b.id]);
   });
 });
+
+test("unsolicited query hits cannot replace a known push route", () => {
+  const node = makeNode("/tmp/unsolicited-query-hit.json");
+  const id = Buffer.alloc(16, 2);
+  const route = { peerKey: "known", ts: node.now() };
+  node.router.pushRoutes.set(id.toString("hex"), route);
+  const payload = encodeQueryHit(6346, "127.0.0.1", 1, [], id);
+  const header = parseHeader(
+    buildHeader(Buffer.alloc(16), TYPE.QUERY_HIT, 1, 0, payload),
+  );
+  node.router.handleDescriptor(makePeer("other"), header, payload);
+  expect(node.router.pushRoutes.get(id.toString("hex"))).toEqual(route);
+});

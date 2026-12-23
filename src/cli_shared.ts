@@ -78,10 +78,6 @@ function valueOrDash(value: string | number | undefined): string {
   return value == null || value === "" ? "-" : String(value);
 }
 
-function boolOrDash(value: boolean | undefined): string {
-  return value == null ? "-" : String(value);
-}
-
 function speedOrDash(speedKBps: number | undefined): string {
   return speedKBps == null ? "-" : `${speedKBps}KB/s`;
 }
@@ -91,10 +87,7 @@ function appendValueList(
   label: string,
   values: string[],
 ): void {
-  if (!values.length) {
-    lines.push(`${label}: -`);
-    return;
-  }
+  if (!values.length) return;
   lines.push(`${label}:`);
   for (const value of values) lines.push(`  ${value}`);
 }
@@ -108,20 +101,25 @@ function formatResultInfoLines(result: ResultInfo): string[] {
     `result: #${result.resultNo}`,
     `file: ${JSON.stringify(result.fileName)}`,
     `size: ${formatSize(result.fileSize)} (${result.fileSize}B)`,
-    `remote: ${result.remoteHost}:${result.remotePort}`,
-    `speed: ${speedOrDash(result.speedKBps)}`,
-    `file index: ${valueOrDash(result.fileIndex)}`,
-    `servent id: ${result.serventIdHex}`,
-    `query id: ${valueOrDash(result.queryIdHex)}`,
-    `query hops: ${valueOrDash(result.queryHops)}`,
-    `via peer: ${valueOrDash(result.viaPeerKey)}`,
-    `sha1 urn: ${valueOrDash(result.sha1Urn)}`,
+    `source: ${result.remoteHost}:${result.remotePort}`,
   ];
-  appendValueList(lines, "other urns", otherUrns(result));
   appendValueList(lines, "metadata", result.metadata || []);
-  lines.push(`vendor: ${valueOrDash(result.vendorCode)}`);
-  lines.push(`needs push: ${boolOrDash(result.needsPush)}`);
-  lines.push(`busy: ${boolOrDash(result.busy)}`);
+  if (result.busy) lines.push("This peer is busy.");
+  if (result.needsPush)
+    lines.push("The peer needs to connect back to you.");
+  lines.push(
+    "",
+    "Connection details",
+    `  speed: ${speedOrDash(result.speedKBps)}`,
+    `  vendor: ${valueOrDash(result.vendorCode)}`,
+    `  via peer: ${valueOrDash(result.viaPeerKey)}`,
+    `  query hops: ${valueOrDash(result.queryHops)}`,
+    `  file index: ${valueOrDash(result.fileIndex)}`,
+    `  servent id: ${result.serventIdHex}`,
+    `  query id: ${valueOrDash(result.queryIdHex)}`,
+  );
+  if (result.sha1Urn) lines.push(`  sha1 urn: ${result.sha1Urn}`);
+  appendValueList(lines, "other urns", otherUrns(result));
   return lines;
 }
 
@@ -146,7 +144,7 @@ export function printStatus(
   const network = node.getNetworkStatus?.();
   if (network) {
     log(
-      `mode=${network.mode} role=${network.role} reachability=${network.reachability} upnp=${network.upnp} advertised=${network.advertisedHost}:${network.advertisedPort} uptime=${network.uptimeSec}s ultrapeers=${network.ultrapeers} leaves=${network.leaves}`,
+      `mode=${network.mode} role=${network.role} reachability=${network.reachability} upnp=${network.upnp}\nadvertised=${network.advertisedHost}:${network.advertisedPort} uptime=${network.uptimeSec}s\nultrapeers=${network.ultrapeers} leaves=${network.leaves}`,
     );
     if (network.reason) log(`role decision: ${network.reason}`);
   }
@@ -159,7 +157,7 @@ export function printPeers(
 ): void {
   const peers = node.getPeers();
   if (!peers.length) {
-    log("no peers");
+    log("No peers connected. Gnutonium will keep looking.");
     return;
   }
   const rows = peers.map((peer) => ({
@@ -240,7 +238,9 @@ export function printShares(
 ): void {
   const shares = node.getShares();
   if (!shares.length) {
-    log("no shared files");
+    log(
+      "No shared files. Add files to your shared folder and run rescan.",
+    );
     return;
   }
   for (const f of shares)
@@ -253,7 +253,7 @@ export function printQueries(
   log: (msg: string) => void,
 ): void {
   if (!searches.length) {
-    log("no searches");
+    log("No searches. Try search linux iso.");
     return;
   }
   const rows = searches.map((search) => ({
@@ -290,7 +290,7 @@ export function printResults(
 ): void {
   const results = node.getResults(searchId);
   if (!results.length) {
-    log("no results");
+    log("No matches.");
     return;
   }
   const rows = [...results]
@@ -320,7 +320,7 @@ export function printResults(
   };
 
   const line = (resultNo: string, fileSize: string, fileName: string) =>
-    `${resultNo.padStart(widths.resultNo, " ")}  ${fileSize.padStart(widths.fileSize, " ")}  ${fileName.padEnd(widths.fileName, " ")}`.trimEnd();
+    `${resultNo.padStart(widths.resultNo, " ")}  ${fileSize.padStart(widths.fileSize, " ")}  ${fileName}`.trimEnd();
 
   log(
     [
@@ -351,7 +351,9 @@ export function printDownloads(
 ): void {
   const jobs = node.getDownloadJobs();
   if (!jobs.length) {
-    log("no downloads");
+    log(
+      "No downloads. Use download with a result number, e.g. download 3.",
+    );
     return;
   }
   const rows = jobs.map((job) => ({
@@ -384,7 +386,7 @@ export function printDownloads(
     size: string,
     fileName: string,
   ) =>
-    `${id.padEnd(widths.id, " ")}  ${status.padEnd(widths.status, " ")}  ${progress.padStart(widths.progress, " ")}  ${size.padStart(widths.size, " ")}  ${fileName.padEnd(widths.fileName, " ")}`.trimEnd();
+    `${id.padEnd(widths.id, " ")}  ${status.padEnd(widths.status, " ")}  ${progress.padStart(widths.progress, " ")}  ${size.padStart(widths.size, " ")}  ${fileName}`.trimEnd();
   log(
     [
       line("Id", "Status", "Done", "Size", "File"),
@@ -428,29 +430,41 @@ export function printDownloadInfo(
     `file: ${JSON.stringify(job.fileName)}`,
     `progress: ${downloadProgress(job)} (${job.bytesCompleted}/${job.fileSize}B)`,
     `destination: ${JSON.stringify(job.destPath)}`,
-    `partial file: ${JSON.stringify(job.incompletePath)}`,
-    `sha1 urn: ${valueOrDash(job.sha1Urn)}`,
-    `active source: ${valueOrDash(job.activeSourceId)}`,
-    `error: ${JSON.stringify(job.error || "-")}`,
-    `created: ${job.createdAt}`,
-    `updated: ${job.updatedAt}`,
-    `completed: ${valueOrDash(job.completedAt)}`,
-    `sources: ${job.sources.length}`,
   ];
-  for (const source of job.sources) {
-    lines.push(
-      `  ${source.id}: ${source.remoteHost}:${source.remotePort}`,
-      `    original result: #${source.resultNo}`,
-      `    vendor: ${valueOrDash(source.vendorCode)}`,
-      `    needs push: ${boolOrDash(source.needsPush)}`,
-      `    attempts: ${source.attempts}`,
-      `    consecutive attempts without progress: ${source.failuresWithoutProgress}`,
-      `    last attempt: ${valueOrDash(source.lastAttemptAt)}`,
-      `    cooldown until: ${source.cooldownUntil ? new Date(source.cooldownUntil).toJSON() : "-"}`,
-      `    last error: ${JSON.stringify(source.lastError || "-")}`,
-    );
-  }
+  if (job.error) lines.push(`error: ${JSON.stringify(job.error)}`);
+  if (job.status !== "complete")
+    lines.push(`partial file: ${JSON.stringify(job.incompletePath)}`);
+  if (job.sha1Urn) lines.push(`sha1 urn: ${job.sha1Urn}`);
+  lines.push(`created: ${job.createdAt}`, `updated: ${job.updatedAt}`);
+  if (job.completedAt) lines.push(`completed: ${job.completedAt}`);
+  lines.push("", `sources: ${job.sources.length}`);
+  if (job.activeSourceId)
+    lines.push(`active source: ${job.activeSourceId}`);
+  for (const source of job.sources) lines.push(...sourceDetails(source));
   log(lines.join("\n"));
+}
+
+function sourceDetails(source: DownloadJob["sources"][number]): string[] {
+  const lines = [
+    `  ${source.id}: ${source.remoteHost}:${source.remotePort}`,
+    `    original result: #${source.resultNo}`,
+    `    attempts: ${source.attempts}`,
+  ];
+  if (source.vendorCode) lines.push(`    vendor: ${source.vendorCode}`);
+  if (source.needsPush) lines.push("    requires a push connection");
+  if (source.failuresWithoutProgress)
+    lines.push(
+      `    attempts without progress: ${source.failuresWithoutProgress}`,
+    );
+  if (source.lastAttemptAt)
+    lines.push(`    last attempt: ${source.lastAttemptAt}`);
+  if (source.cooldownUntil)
+    lines.push(
+      `    retry after: ${new Date(source.cooldownUntil).toJSON()}`,
+    );
+  if (source.lastError)
+    lines.push(`    last error: ${JSON.stringify(source.lastError)}`);
+  return lines;
 }
 
 /** Print a magnet link for a selected result. */
@@ -460,6 +474,10 @@ export function printResultMagnet(
   log: (msg: string) => void,
 ): void {
   log(resultMagnetUri(node.getResult(resultNo)));
+}
+
+function startupCommand(command: string, flags: Set<string>): string {
+  return flags.has("-h") || flags.has("--help") ? "help" : command;
 }
 
 /** Parse CLI options, commands, and defaults. */
@@ -480,7 +498,12 @@ export function parseCli(
     else if (command === "run") command = a;
   }
   const version = ["-v", "--version"].some((flag) => flags.has(flag));
-  return { config, exec, command, version };
+  return {
+    config,
+    exec,
+    command: startupCommand(command, flags),
+    version,
+  };
 }
 
 export { errMsg };

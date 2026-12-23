@@ -140,3 +140,30 @@ test("an empty ultrapeer republishes only when its aggregate leaf table changes"
   await router.sendQrpTable(mesh);
   expect(sent).toHaveLength(8);
 });
+
+test("busy routing caches evict old remote entries and preserve local searches", () => {
+  const { router } = routerFixture();
+  router.queryRoutes.set("local", LOCAL_ROUTE);
+  const remote = { peerKey: "relay", ts: 1234 };
+  for (let i = 0; i < 70_000; i++) {
+    const key = String(i);
+    router.queryRoutes.set(key, remote);
+    router.pingRoutes.set(key, remote);
+    router.pushRoutes.set(key, remote);
+    router.markSeen(TYPE.QUERY, key);
+  }
+  router.queryRoutes.set("local", remote);
+  expect(router.queryRoutes.get("local")).toBe(LOCAL_ROUTE);
+  for (const routes of [
+    router.queryRoutes,
+    router.pingRoutes,
+    router.pushRoutes,
+  ]) {
+    expect(routes.has("0")).toBe(false);
+    expect(routes.has("69999")).toBe(true);
+    expect(routes.size).toBeLessThanOrEqual(16384);
+  }
+  expect(router.seen.size).toBeLessThanOrEqual(65536);
+  expect(router.hasSeen(TYPE.QUERY, "0")).toBe(false);
+  expect(router.hasSeen(TYPE.QUERY, "69999")).toBe(true);
+});

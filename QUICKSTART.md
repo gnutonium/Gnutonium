@@ -1,174 +1,102 @@
-# Quickstart
+# Your first download
 
-## 1. Get Gnutonium
+Start in a new folder. **Gnutonium shares the contents of `downloads/` in that folder**, including files you finish downloading.
 
-You can:
+[Windows](#windows) · [macOS](#macos) · [Linux](#linux) · [npm](#install-with-npm) · [Skip to your first search](#search-for-a-file)
 
-- download a prebuilt binary from the [releases page](https://github.com/gnutonium/Gnutonium/releases)
-- install with `npm install -g gnutonium` (requires Bun 1.4.4 or newer)
-- run from source with Bun 1.4.4 or newer
+## Windows
 
-If you are running from source:
+Save [Gnutonium for Windows x64](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-windows-x64.exe) in a new folder. Open PowerShell there and run the app.
 
-```bash
-bun install
+```powershell
+.\gnutonium-windows-x64.exe
 ```
 
-Throughout this guide, commands use the CLI command:
+[Start searching](#search-for-a-file) · [Download for older x64 processors](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-windows-x64-baseline.exe)
 
-```bash
+## macOS
+
+Save the version for your Mac in a new folder. Open Terminal there.
+
+**[Apple silicon](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-darwin-arm64)**
+
+```sh
+chmod +x gnutonium-darwin-arm64
+./gnutonium-darwin-arm64
+```
+
+**[Intel](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-darwin-x64)**
+
+```sh
+chmod +x gnutonium-darwin-x64
+./gnutonium-darwin-x64
+```
+
+[Start searching](#search-for-a-file)
+
+## Linux
+
+Save [Gnutonium for Linux x64](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-x64) in a new folder. Open a terminal there.
+
+```sh
+chmod +x gnutonium-linux-x64
+./gnutonium-linux-x64
+```
+
+For another Linux build, use its filename in both commands.
+
+| System        | Downloads                                                                                                                                                                                                                                                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux         | [ARM64](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-arm64) · [Older x64](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-x64-baseline)                                                                                                             |
+| Alpine (musl) | [x64](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-x64-musl) · [ARM64](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-arm64-musl) · [Older x64](https://github.com/gnutonium/Gnutonium/releases/latest/download/gnutonium-linux-x64-musl-baseline) |
+
+[Start searching](#search-for-a-file)
+
+## Install with npm
+
+With Bun 1.4.4 or newer on your path, run these commands in a new folder.
+
+```sh
+npm install -g gnutonium
 gnutonium
 ```
 
-If you are running from source, replace `gnutonium` with:
+## Search for a file
 
-```bash
-bun run bin/gnutonium.ts
-```
+Gnutonium connects automatically. Wait until the first number in the prompt is at least 1. For example, `[01/03 000]` means you're connected to one other person and can start searching.
 
-If you are using a compiled binary, replace `gnutonium` with the executable path.
-
-The Docker image runs as UID/GID `65532:65532`. A named volume mounted at
-`/data` inherits the image's writable directory; bind-mounted data directories
-must be writable by that UID/GID.
-
-For an Ubuntu load-test host, `scripts/digital-ocean.sh` defaults to TCP port
-`6346`. When invoked as root, it installs root-owned runtime code in
-`/opt/gnutonium` and runs initialization and the client as the `gnutonium`
-service account, with state in `/var/lib/gnutonium`. `GNUTONIUM_USER`,
-`GNUTONIUM_RUNTIME_ROOT`, `GNUTONIUM_STATE_DIR`, and `CONFIG_PATH` override these
-locations; custom config directories must be accessible to the service account.
-
-## 2. Create A Config
-
-```bash
-gnutonium init --config gnutella.json
-```
-
-This creates a config file, a downloads folder, and an incomplete-downloads folder.
-
-By default, Gnutonium shares files from `./downloads` and moves completed downloads there after any available SHA1 verification. Partial downloads live in `./incomplete` and are resumed across restarts.
-
-## 3. Put Files In Your Share Folder
-
-Copy any files you want to share into `./downloads`.
-
-If you changed `config.data_dir`, use `<data_dir>/downloads` instead.
-
-## 4. Start The Client
-
-```bash
-gnutonium run --config gnutella.json
-```
-
-Gnutonium automatically finds peers at startup.
-To manually connect to a known peer, use `connect <ip:port>` after startup.
-
-Useful first commands:
+Type `search` followed by a few words you expect to see in the filename.
 
 ```text
-status
-peers
-shares
+search linux iso
 ```
 
-## 5. Search For Files
+Wait a few seconds, then type `results`. The last number in the prompt shows how many results have come in. You can type `results` again as more arrive.
+
+If nothing turns up, broaden the search to `search linux`. What's available depends on who is online and what they're sharing.
+
+## Download a file
+
+Find the file you want in the results and use the number in the **No** column. For a file numbered `2`, type this command.
 
 ```text
-query hello world
-results
-info 1
+download 2
 ```
 
-`results` gives you numbered hits.
+Type `downloads` to see progress. When the status says `complete`, open the `downloads/` folder where you started Gnutonium.
 
-`info 1` shows the details for result `1`.
+To check on an unfinished file, use the ID in the download list, such as `d1`.
 
-If you want a magnet link for a result:
+| What you want to do             | Command     |
+| ------------------------------- | ----------- |
+| Find out why a download stopped | `info d1`   |
+| Pause and keep your progress    | `pause d1`  |
+| Continue or retry               | `resume d1` |
 
-```text
-magnet 1
-```
+Type `quit` to close Gnutonium. Start it from the same folder next time so it can pick up interrupted downloads.
 
-## 6. Browse A Host
+## Share a file
 
-If a peer looks interesting, you can browse its whole shared library.
+Copy the file into `downloads/` and type `rescan`. Type `shares` to check what other people can find. To stop sharing a file, move it out of `downloads/` and run `rescan` again.
 
-First list your connected peers:
-
-```text
-peers
-```
-
-Then browse by peer key:
-
-```text
-browse p1
-```
-
-You can also browse directly by address:
-
-```text
-browse 203.0.113.10:6346
-```
-
-## 7. Download A Result
-
-Download to the default folder:
-
-```text
-download 1
-downloads
-```
-
-Or pick an explicit destination:
-
-```text
-download 1 ./my-copy.bin
-```
-
-If the destination file already exists, Gnutonium resumes from the current file size when possible.
-
-Use `pause <jobId>`, `resume <jobId>`, and `remove <jobId>` to manage jobs shown by `downloads`.
-
-## 8. Save And Quit
-
-```text
-save
-quit
-```
-
-`save` writes the current config and remembered peers to disk right away.
-
-## If Something Looks Empty
-
-- No peers yet: give bootstrap a little time, or run `connect <ip:port>` if you already know a live peer.
-- No results yet: wait a few seconds after connecting, then try another query.
-- Want the full command list and config reference: read [CLI.md](CLI.md).
-
-## Keep Multiple Searches Open
-
-Run another `query` whenever you want to start a new search. Use:
-
-- `results` to see all searches under separate headings.
-- `results q1` to see only search `q1`.
-- `queries` to list search handles, result counts, and search terms.
-- `clear q1` to remove one search and its results.
-- `clear` to remove all searches and their results.
-
-Downloads keep running when you clear searches.
-
-## Select Multiple Results and Use Tab
-
-In the interactive prompt, press Tab for commands, current handles, and valid statuses. Download several results or manage jobs together:
-
-```text
-download 1,3-5
-pause active,queued
-downloads paused
-resume paused
-clear searches q1-q3
-clear complete
-```
-
-Bare `clear` clears searches only. `clear complete` removes completed download jobs while preserving their files. `clear d1` and `remove d1` both delete the job's incomplete file; completed files remain. Use `clear downloads all` or `clear searches all` instead of ambiguous `clear all`. Lists and ranges also work in `--exec`; see [CLI.md](CLI.md#selecting-multiple-targets) for validation and batch behavior.
+[Browse someone's collection](CLI.md#browse-one-persons-files) · [Watch downloads in a second terminal](CLI.md#status-panel) · [All commands](CLI.md)

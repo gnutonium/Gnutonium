@@ -40,6 +40,7 @@ export function seedSearch(node: TestServent, hits: SearchHit[]) {
           },
         ],
       },
+      peer.socket.remoteAddress,
     );
   }
   return session;

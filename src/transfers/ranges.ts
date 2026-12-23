@@ -47,7 +47,11 @@ export function parseByteRange(
   size: number,
 ): ByteRange | null {
   const last = size > 0 ? size - 1 : -1;
-  if (!rangeHeader) return { start: 0, end: last, partial: false };
+  if (
+    !rangeHeader ||
+    (size === 0 && /^bytes=0-$/i.test(rangeHeader.trim()))
+  )
+    return { start: 0, end: last, partial: false };
   const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
   if (!m) return null;
   const startRaw = m[1];

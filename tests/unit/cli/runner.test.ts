@@ -45,7 +45,9 @@ test("runner serializes rapid input, catches errors, and discards commands after
     expect((await quit).keepRunning).toBe(false);
     expect((await discarded).keepRunning).toBe(false);
     expect(events).toEqual(["sleep 500", "awake", "quit"]);
-    expect(logs).toContain("no peers connected");
+    expect(logs).toContain(
+      "No peers connected. Wait for a connection, then repeat your search.",
+    );
     expect(context.monitor.get()).toBe("off");
   });
 });
@@ -81,7 +83,9 @@ test("actual script scheduler and REPL submissions share the same queue", async 
     waiting.release();
     await Promise.all([repl, bad, finished.promise]);
     expect(events.indexOf("monitor on")).toBeLessThan(
-      events.indexOf("no peers connected"),
+      events.indexOf(
+        "No peers connected. Wait for a connection, then repeat your search.",
+      ),
     );
     expect(events).toContain("exec> query script");
     expect(events).not.toContain("exec> query discarded");

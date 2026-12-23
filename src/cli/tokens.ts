@@ -8,7 +8,14 @@ export type CommandDiagnostic = {
 export class CommandError extends Error {
   constructor(readonly diagnostic: CommandDiagnostic) {
     super(
-      `${diagnostic.message}${diagnostic.suggestion ? `; did you mean ${diagnostic.suggestion}?` : ""}${diagnostic.usage ? `; usage: ${diagnostic.usage}` : ""}`,
+      [
+        diagnostic.message,
+        diagnostic.suggestion &&
+          `  Did you mean ${diagnostic.suggestion}?`,
+        diagnostic.usage && `  Usage: ${diagnostic.usage}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
     );
   }
 }
@@ -75,7 +82,9 @@ function checkIncomplete(
 ): void {
   if (tolerant || (!token.quote && !token.escaped)) return;
   throw new CommandError({
-    message: token.escaped ? "dangling escape" : "unfinished quote",
+    message: token.escaped
+      ? "add a character after the last backslash"
+      : "missing closing quote",
     span: { start: token.start, end },
     usage: "",
   });

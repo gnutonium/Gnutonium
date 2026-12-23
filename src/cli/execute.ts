@@ -50,16 +50,16 @@ function connectMessage(result: ConnectPeerResult): string {
     case "already-connected":
       return `peer ${result.peer} already connected`;
     case "dialing":
-      return `peer ${result.peer} already dialing`;
+      return `Already connecting to ${result.peer}.`;
     case "saved":
-      return `peer ${result.peer} saved for retry; connect failed: ${result.message}`;
+      return `Could not connect to ${result.peer}. Saved for retry.\n  ${result.message}`;
     case "blocked":
       return `peer ${result.peer} is blocked`;
   }
 }
 function blockMessage(result: BlockIpResult): string {
   if (result.status === "already-blocked")
-    return `ip ${result.ip} already blocked`;
+    return `${result.ip} is already blocked.`;
   const details = [
     [result.droppedPeers, "peer"],
     [result.removedKnownPeers, "known peer"],
@@ -67,10 +67,12 @@ function blockMessage(result: BlockIpResult): string {
   const removed = details
     .filter(([count]) => count > 0)
     .map(([count, noun]) => `${count} ${noun}${count === 1 ? "" : "s"}`);
-  return `ip ${result.ip} blocked${removed.length ? `; removed ${removed.join(", ")}` : ""}`;
+  return `Blocked ${result.ip}.${removed.length ? ` Removed ${removed.join(", ")}.` : ""}`;
 }
 function unblockMessage(result: UnblockIpResult): string {
-  return `ip ${result.ip} ${result.status === "not-blocked" ? "is not blocked" : "unblocked"}`;
+  return result.status === "not-blocked"
+    ? `${result.ip} is not blocked.`
+    : `Unblocked ${result.ip}.`;
 }
 type PlainCommand = Exclude<ParsedCommand, { selector: unknown }>;
 async function executeNetwork(
@@ -101,7 +103,7 @@ async function executeNetwork(
       log(
         search
           ? `q${search.number}: ${JSON.stringify(search.search)}`
-          : "no peers connected",
+          : "No peers connected. Wait for a connection, then repeat your search.",
       );
       return;
     }
@@ -154,7 +156,7 @@ async function executeUtility(
   }
   if (command.name === "save") {
     await node.save();
-    log("saved");
+    log("Saved settings and remembered peers.");
     return;
   }
   if (command.name === "quit") {
@@ -178,7 +180,7 @@ function executeDisplay(
       printPeers(node, log);
       return;
     case "blocked":
-      log(node.getBlockedIps().join("\n") || "no blocked IPs");
+      log(node.getBlockedIps().join("\n") || "No blocked addresses.");
       return;
     case "shares":
       printShares(node, log);

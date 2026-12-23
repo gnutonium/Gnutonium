@@ -1,6 +1,6 @@
 {
   "name": "gnutonium",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Gnutonium is a small Gnutella client for Bun, usable as a CLI or TypeScript library.",
   "license": "GPL-3.0-only",
   "bin": {
@@ -21,9 +21,14 @@
     "QUICKSTART.md",
     "CLI.md",
     "DEVELOPER.md",
+    "docs/glossary.md",
+    "docs/compression-pseudospec.md",
+    "docs/gwebcache-spec.md",
+    "docs/qrp-pseudospec.md",
     "LICENSE",
     "gnutella.json.example",
-    "logo.png"
+    "logo.png",
+    "status-screenshot.png"
   ],
   "engines": {
     "bun": ">=1.4.4"

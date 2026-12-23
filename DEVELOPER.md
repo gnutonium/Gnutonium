@@ -1,291 +1,109 @@
-# Library Embedding Guide
+# Use Gnutonium in a TypeScript app
 
-Use this guide if you want to run Gnutonium inside your own TypeScript app instead of driving it through the CLI.
+Install the package with `npm install gnutonium`. Run your app with Bun 1.4.4 or newer. For terminal commands, see the [CLI guide](CLI.md).
 
-Install with `npm install gnutonium` and run your app with Bun 1.4.4 or newer.
+## Search when a peer connects
 
-Most apps only need three things:
-
-- `loadDoc()` to load or create a config file
-- `GnutellaServent` to run the node
-- the public getters and actions on the node instance
-
-## Basic Example
+Save this example as `search.ts` and run `bun search.ts` in a fresh folder. The client shares the contents of `downloads` beside its settings file.
 
 ```ts
-import { GnutellaServent, loadDoc, type GnutellaEvent } from "gnutonium";
+import { GnutellaServent, loadDoc } from "gnutonium";
 
 const configPath = "./gnutella.json";
 const doc = await loadDoc(configPath);
+const node = new GnutellaServent(configPath, doc);
 
-const node = new GnutellaServent(configPath, doc, {
-  onEvent(event: GnutellaEvent) {
-    if (event.type === "QUERY_RESULT") {
-      console.log(
-        `#${event.hit.resultNo} ${event.hit.fileName} from ${event.hit.remoteHost}:${event.hit.remotePort}`,
-      );
-    }
-
-    if (event.type === "DOWNLOAD_SUCCEEDED") {
-      console.log("downloaded to", event.destPath);
-    }
-  },
-});
-
-await node.start();
-await node.connectToPeer("203.0.113.10:6346");
-node.sendQuery("hello world");
-```
-
-When you are done:
-
-```ts
-await node.save();
-await node.stop();
-```
-
-## Loading And Saving State
-
-```ts
-import { loadDoc } from "gnutonium";
-
-const doc = await loadDoc("./gnutella.json");
-```
-
-`loadDoc()` creates a default config if the file does not exist yet.
-
-The config file uses the same settings as the CLI, so anything you learn in [CLI.md](CLI.md) also applies here.
-
-Call `node.save()` when you want to persist remembered peers, blocked IPs, and other changes immediately.
-
-## Starting A Node
-
-```ts
-const node = new GnutellaServent("./gnutella.json", doc);
-await node.start();
-```
-
-`start()` loads shares, starts listening, and begins normal background work such as peer reconnects.
-
-Automatic discovery forgets failed endpoints and skips them for the rest of the session.
-
-Call `stop()` for a clean shutdown:
-
-```ts
-await node.stop();
-```
-
-## Listening For Events
-
-You can subscribe in the constructor with `onEvent`, or later with `subscribe()`. The latter returns an unsubscribe function:
-
-```ts
+let searchId: string | undefined;
 const unsubscribe = node.subscribe((event) => {
-  if (event.type === "DOWNLOAD_QUEUED") {
-    console.log(event.jobId, event.fileName);
+  if (event.type === "PEER_CONNECTED" && !searchId) {
+    searchId = node.sendQuery("linux iso")?.id;
+  }
+  if (event.type === "QUERY_RESULT") {
+    console.log(event.hit.resultNo, event.hit.fileName);
   }
 });
 
-// When this part of your application is disposed:
-unsubscribe();
-```
-
-Events form the discriminated `GnutellaEvent` union; checking `event.type` narrows its fields. Listeners run synchronously, so keep callbacks brief and handle failures from any asynchronous work you start inside them.
-
-Useful events for most apps:
-
-- `QUERY_RESULT`: a search hit arrived
-- `DOWNLOAD_QUEUED`: a managed download job was created or updated
-- `DOWNLOAD_STARTED`: a managed download started transferring
-- `DOWNLOAD_SUCCEEDED`: a download finished
-- `DOWNLOAD_FAILED`: a managed download exhausted its sources
-- `DOWNLOAD_VERIFICATION_FAILED`: SHA1 verification failed
-- `PEER_CONNECTED`: a peer connected
-- `PEER_DROPPED`: a peer disconnected
-- `SHARES_REFRESHED`: the share list changed
-- `MAINTENANCE_ERROR`: background work failed
-
-## Common Node Actions
-
-### Connect To A Peer
-
-```ts
-await node.connectToPeer("203.0.113.10:6346");
-```
-
-### Search
-
-Keep the returned ID to read results from a particular search:
-
-```ts
-const music = node.sendQuery("ambient techno");
-const books = node.sendQuery("distributed systems");
-console.log(node.getSearches());
-```
-
-Each returned `SearchSession` has a full `id`, a display `number`, a status, and a result count. Pass the full `id` to library methods; CLI handles such as `q1` and selector expressions are not library arguments.
-
-Results may take a few seconds to arrive. Read them when needed:
-
-```ts
-if (music) console.log(node.getResults(music.id));
-if (books) console.log(node.getResults(books.id));
-```
-
-If no peers are connected, `sendQuery()` returns `undefined`. Connect to a
-peer and try again.
-
-### Clear Searches
-
-```ts
-if (music) node.clearResults(music.id); // Remove this search and its results.
-node.clearResults(); // Remove all searches and their results.
-```
-
-Downloads keep running when you clear searches.
-
-### Browse A Peer
-
-Browse a connected peer by key, then read its file listing:
-
-```ts
-const listing = await node.browsePeer("p1");
-console.log(node.getResults(listing.id));
-```
-
-You can also browse an address directly:
-
-```ts
-const listing = await node.browsePeer("203.0.113.10:6346");
-console.log(node.getResults(listing.id));
-```
-
-### Download A Result
-
-```ts
-const job = await node.downloadResult(1);
-console.log(job.id, job.status);
-```
-
-Or choose the destination path yourself:
-
-```ts
-const job = await node.downloadResult(1, "./downloads/example.bin");
-```
-
-`downloadResult()` creates or updates a persisted background job and returns
-immediately. Use `getDownloadJobs()` to inspect progress, `pauseDownload(id)`
-to pause, `resumeDownload(id)` to requeue a paused or failed job, and
-`removeDownload(id)` to forget a job and delete its incomplete file. Completed files are preserved. Clearing searches never cancels jobs that were started from their results.
-
-Job statuses are `queued`, `active`, `paused`, `verifying`, `complete`, `failed`, and `verification_failed`. `failed` and `verification_failed` are separate states. Pausing or resuming a completed job leaves it complete. Jobs and incomplete files survive restarts; `start()` resumes the scheduler's background work.
-
-The library actions accept one job ID at a time. To operate on a selected group, take a snapshot and call the public action for each job:
-
-```ts
-const paused = node
-  .getDownloadJobs()
-  .filter((job) => job.status === "paused");
-for (const job of paused) {
-  try {
-    await node.resumeDownload(job.id);
-  } catch (error) {
-    console.error(`Could not resume ${job.id}`, error);
-  }
+try {
+  await node.start();
+  await Bun.sleep(30_000);
+  if (!searchId) console.log("No peer connected within 30 seconds.");
+} finally {
+  unsubscribe();
+  await node.stop();
 }
 ```
 
-The download scheduler controls transfer concurrency independently of these calls.
+`loadDoc()` creates the settings file if needed. `start()` begins looking for peers. A search sent before the first connection returns `undefined`, so the example waits for `PEER_CONNECTED`. Increase the wait if you need more time for replies.
 
-### Refresh Shared Files
+Use `node.stop()` to close connections and save state. Call `node.save()` to save while the client keeps running.
 
-```ts
-await node.refreshShares();
-```
+## Work with searches
 
-Use this after your app adds or removes files from the shared downloads folder.
-
-## Reading Runtime State
-
-These getters are the ones most apps care about:
-
-- `getStatus()` returns summary counts
-- `getNetworkStatus()` reports the configured mode, active role, TCP reachability, advertised endpoint, uptime, peer counts and any reason preventing promotion
-- `getPeers()`: connected peers
-- `getKnownPeers()`: remembered peer addresses
-- `getShares()`: local shared files
-- `getSearches()`: your searches and result counts
-- `getResults(searchId)`: results from one search
-- `getResult(resultNo)`: details for a result number
-- `getDownloadJobs()`: persisted managed download jobs
-- `getDownloads()`: completed download history for the current process
-
-Example:
+Use the full `search.id` with library methods. The short names such as `q1` belong to the terminal.
 
 ```ts
-const status = node.getStatus();
-const peers = node.getPeers();
-const searches = node.getSearches();
-const results = searches[0] ? node.getResults(searches[0].id) : [];
-const downloads = node.getDownloadJobs();
+const search = node.sendQuery("linux desktop");
+if (search) {
+  await Bun.sleep(5000);
+  const results = node.getResults(search.id);
+  for (const hit of results) console.log(hit.resultNo, hit.fileName);
+}
 ```
 
-## Runtime Overrides
+| Action                                    | Method                                                                     |
+| ----------------------------------------- | -------------------------------------------------------------------------- |
+| List searches and match counts            | `node.getSearches()`                                                       |
+| Inspect a numbered result                 | `node.getResult(2)`                                                        |
+| Browse a peer listed by `node.getPeers()` | `await node.browsePeer("p1")`, then pass the returned ID to `getResults()` |
+| Close one search                          | `node.clearResults(search.id)`                                             |
+| Close all searches                        | `node.clearResults()`                                                      |
 
-If you want to change behavior at startup without editing the JSON file first, pass `runtimeConfig` to the constructor:
+## Download a result
+
+Pass the number of a result that you want to download. You can supply a destination path as a second argument.
 
 ```ts
-const node = new GnutellaServent(configPath, doc, {
-  runtimeConfig: {
-    mode: "ultra",
-    gwebCaches: {
-      entries: {
-        "https://cache.example.com/gwc.php": {
-          status: "candidate",
-          discoveredAt: 0,
-        },
-      },
-    },
-  },
-});
+const job = await node.downloadResult(2);
+console.log(job.id, job.status, job.destPath);
 ```
 
-Use `mode: "auto"` for automatic selection or `mode: "leaf"` for a fixed leaf. Read `node.config().nodeMode` for the active role (`"leaf"` or `"ultrapeer"`). Saving preserves the configured preference across role changes. Legacy `ultrapeer` and `nodeMode` overrides still select a fixed role when the patch omits `mode`. Constructor options and public API settings use camelCase; the JSON file uses the names documented in [CLI.md](CLI.md#configuration).
+The call returns when Gnutonium queues the file or adds a source to an existing download. Keep the client running for the transfer. Closing the search leaves the download in place.
 
-`config()` returns a detached snapshot. Use `updateRuntimeConfig()` to change settings, and `save()` to persist supported configuration fields:
+Use `node.getDownloadJobs()` to check progress across restarts. Each action takes a single job ID.
+
+| Action                                          | Method                              |
+| ----------------------------------------------- | ----------------------------------- |
+| Keep the partial file and pause                 | `await node.pauseDownload(job.id)`  |
+| Continue or retry                               | `await node.resumeDownload(job.id)` |
+| Remove the entry and delete any incomplete file | `await node.removeDownload(job.id)` |
+
+Finished files stay on disk. Retrying a download with status `verification_failed` discards the mismatched file and starts over. See [download statuses](CLI.md#check-a-downloads-status).
+
+## Follow activity
+
+Register listeners with `node.subscribe()` or pass `onEvent` to the constructor. Check `event.type` to access the corresponding fields. Listeners run synchronously, so keep callbacks short and handle errors from any asynchronous work they start.
+
+| Event                                             | When it fires                                            |
+| ------------------------------------------------- | -------------------------------------------------------- |
+| `PEER_CONNECTED`, `PEER_DROPPED`                  | A peer joins or leaves.                                  |
+| `QUERY_RESULT`                                    | A result arrives in `event.hit`.                         |
+| `DOWNLOAD_QUEUED`, `DOWNLOAD_STARTED`             | A download enters the queue or begins a transfer.        |
+| `DOWNLOAD_SUCCEEDED`                              | The file is ready at `event.destPath`.                   |
+| `DOWNLOAD_FAILED`, `DOWNLOAD_VERIFICATION_FAILED` | A transfer failed or the file didn't match its checksum. |
+| `SHARES_REFRESHED`                                | Gnutonium rescanned the shared folder.                   |
+| `MAINTENANCE_ERROR`                               | Background work failed.                                  |
+
+## Settings and shared files
+
+Use `node.getStatus()` for counts, `node.getNetworkStatus()` for connectivity and `node.getShares()` for shared files. After adding or removing a file, call `await node.refreshShares()` to update the list immediately.
+
+The library uses camelCase for [settings](CLI.md#configuration). To start with a fixed role, pass `{ runtimeConfig: { mode: "leaf" } }` as the third argument to `GnutellaServent`.
+
+Getters return copies. To change a setting and keep it for the next run, update the client and save.
 
 ```ts
 node.updateRuntimeConfig({ downloadQueueSize: 3 });
 await node.save();
 ```
 
-Collection getters likewise return snapshots. Changing a returned job or peer object does not control the running engine; use its public actions.
-
-## A Good Default Pattern
-
-For most embedding cases, this flow works well:
-
-1. `loadDoc()`
-2. `new GnutellaServent(...)`
-3. attach an event listener
-4. `start()`
-5. `connectToPeer(...)` or rely on remembered peers
-6. `sendQuery(...)` or `browsePeer(...)`
-7. inspect `getResults(search.id)`
-8. `downloadResult(...)` when needed, then inspect `getDownloadJobs()`
-9. `save()` and `stop()` on shutdown
-
-## Next Step
-
-If you are mainly using the terminal, read [CLI.md](CLI.md) instead.
-
-## Migrating to 2.0
-
-The documented actions, package export paths, event shapes, and saved-data
-formats remain supported. Undocumented mutable fields and low-level node
-methods have been removed from the public facade. Use the public getters
-and actions instead. `config()` and collection getters return snapshots;
-change settings with `updateRuntimeConfig(patch)`, then `save()` to persist.
-The constructor also takes its own copy of the supplied config document.
-Existing config files, share indexes, jobs, and partial downloads need no
-conversion. Bun 1.4.2 is required for public server-side TLS socket upgrades.
+If you're upgrading from 1.x, use these getters and actions in place of direct access to mutable fields. Existing settings, share indexes, downloads and partial files need no conversion.

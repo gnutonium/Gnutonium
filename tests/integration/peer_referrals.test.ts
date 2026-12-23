@@ -4,10 +4,20 @@ import path from "node:path";
 import { TYPE } from "../../src/const";
 import { connectBootstrapPeers } from "../../src/gwebcache_client";
 import { loadDoc } from "../../src/protocol";
-import { buildHeader, encodePong } from "../../src/wire/codec";
+import {
+  buildHeader,
+  encodePong,
+  encodeQueryHit,
+} from "../../src/wire/codec";
 import { buildHandshakeBlock } from "../../src/wire/handshake";
 import { withFakeNet } from "../helpers/fake_net";
-import { makeNode, withTempDir } from "../helpers/protocol";
+import {
+  makeNode,
+  makePeer,
+  makeShare,
+  MockSocket,
+  withTempDir,
+} from "../helpers/protocol";
 
 test.each(["200 OK", "503 Busy"])(
   "public peer referrals never become private automatic dials after %s",
@@ -78,6 +88,8 @@ test.each(["200 OK", "503 Busy"])(
             "8.8.4.4:6346",
             "8.8.8.8:6346",
           ]);
+          if (status === "200 OK")
+            expect(node.getPeers()[0]?.browseTarget).toBe("8.8.8.8:6346");
           expect(node.router.pongCache.size).toBe(0);
           await node.save();
           expect(
@@ -103,3 +115,70 @@ test.each(["200 OK", "503 Busy"])(
     });
   },
 );
+
+test("private download referrals require a local reporter even after restart", async () => {
+  await withTempDir(async (dir) => {
+    const config = path.join(dir, "config.json");
+    const node = makeNode(config);
+    const peer = makePeer("p1");
+    node.connections.peers.set(peer.key, peer);
+    const socket = peer.socket as unknown as MockSocket;
+    for (const [index, reporter] of ["8.8.8.8", "127.0.0.1"].entries()) {
+      socket.remoteAddress = reporter;
+      const search = node.sendQuery("alpha")!;
+      const header = {
+        descriptorId: Buffer.from(search.id, "hex"),
+        descriptorIdHex: search.id,
+        payloadType: TYPE.QUERY_HIT,
+        ttl: 1,
+        hops: 0,
+      };
+      node.router.handleDescriptor(
+        peer,
+        header,
+        encodeQueryHit(
+          6346,
+          "127.0.0.2",
+          1,
+          [makeShare(index + 1, "/alpha", "alpha")],
+          Buffer.alloc(16, index + 1),
+        ),
+      );
+      const hit = node.getResults(search.id)[0]!;
+      expect(hit.needsPush).toBe(index === 0);
+      await node.downloadResult(hit.resultNo);
+    }
+    await node.downloadManager.stop();
+    const attempts: string[] = [];
+    const restarted = makeNode(config, {
+      runtimeConfig: { downloadRetryLimit: 1, serveUriRes: false },
+      collaborators: {
+        netFactory: {
+          createConnection(options) {
+            if ("host" in options) attempts.push(String(options.host));
+            throw new Error("fixture connection refused");
+          },
+        },
+      },
+    });
+    try {
+      await restarted.downloadManager.start();
+      for (
+        let n = 0;
+        n < 100 &&
+        restarted.getDownloadJobs().some((j) => j.status !== "failed");
+        n++
+      )
+        await Bun.sleep(5);
+      const jobs = restarted.getDownloadJobs();
+      expect(jobs).toHaveLength(2);
+      expect(jobs[0]?.error).toContain(
+        "disallowed direct download address",
+      );
+      expect(jobs[1]?.error).toContain("fixture connection refused");
+      expect(attempts).toEqual(["127.0.0.2"]);
+    } finally {
+      await restarted.stop();
+    }
+  });
+});

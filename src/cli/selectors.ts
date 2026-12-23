@@ -11,6 +11,11 @@ const DOWNLOAD_STATUSES = [
   "verification_failed",
 ] as const;
 const SEARCH_STATUSES = ["active", "complete", "failed"] as const;
+const EXAMPLES = {
+  results: { item: "a result number like 3", range: "1-3" },
+  searches: { item: "a search ID like q1 or a status", range: "q1-q3" },
+  downloads: { item: "a download ID like d1 or a status", range: "d1-d3" },
+};
 export type SelectorItem =
   | { kind: "reference"; value: string; number?: number; span: Span }
   | { kind: "range"; first: number; last: number; span: Span }
@@ -73,7 +78,7 @@ function parseItem(
     (word) => editDistance(lower, word) <= 2,
   );
   return fail(
-    `invalid ${domain} selector ${JSON.stringify(value)}`,
+    `expected ${EXAMPLES[domain].item}, got ${JSON.stringify(value)}`,
     span,
     suggestion,
   );
@@ -93,7 +98,7 @@ function parseRange(
     first > last
   )
     return fail(
-      `invalid ascending ${domain} range ${JSON.stringify(value)}`,
+      `invalid range ${JSON.stringify(value)}. Use a range like ${EXAMPLES[domain].range}.`,
       span,
     );
   return { kind: "range", first, last, span };

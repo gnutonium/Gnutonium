@@ -126,16 +126,16 @@ export function onQueryHit(
   hdr: RoutedDescriptor,
   payload: Buffer,
 ): void {
-  const qh = parseQueryHit(payload);
-  router.pushRoutes.set(qh.serventIdHex, {
-    peerKey: peer.key,
-    ts: router.now(),
-  });
   const decision = responseRouteDecision(
     router.queryRoutes.get(hdr.descriptorIdHex),
     { nodeMode: router.deps.transport.nodeMode() },
   );
   if (decision.kind === "drop") return;
+  const qh = parseQueryHit(payload);
+  router.pushRoutes.set(qh.serventIdHex, {
+    peerKey: peer.key,
+    ts: router.now(),
+  });
   if (decision.kind === "local") {
     router.deps.search.ingest(
       {
@@ -144,6 +144,7 @@ export function onQueryHit(
         viaPeerKey: peer.key,
       },
       qh,
+      peer.socket.remoteAddress,
     );
     return;
   }

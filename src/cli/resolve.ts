@@ -66,12 +66,18 @@ export function resolveSelector(
   const targets = new Map<string, Target>();
   for (const item of selector.items) {
     const found = sorted.filter((target) => matches(item, target));
-    if (!found.length && item.kind === "reference")
+    if (!found.length && item.kind === "reference") {
+      const [name, listing] = {
+        searches: ["search", "queries"],
+        downloads: ["download", "downloads"],
+        results: ["result", "results"],
+      }[selector.domain];
       throw new CommandError({
-        message: `no such ${selector.domain === "searches" ? "search" : selector.domain === "downloads" ? "download" : "result"} ${item.value}`,
+        message: `no such ${name} ${item.value}. Check the list with ${listing}.`,
         span: item.span,
         usage: "",
       });
+    }
     for (const target of found)
       if (!targets.has(target.id)) targets.set(target.id, target);
   }

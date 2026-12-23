@@ -262,7 +262,7 @@ function validateBrowseHostResponse(head: string): Record<string, string> {
 
 function ingestBrowseHostBody(
   transfers: TransferService,
-  peer: Peer,
+  target: BrowseTarget,
   body: Buffer,
   browseDescriptorId: Buffer,
 ): number {
@@ -290,7 +290,7 @@ function ingestBrowseHostBody(
     );
     offset += packetHeader.payloadLength;
     added += transfers.deps.router.ingestBrowse(
-      peer,
+      target.peer,
       {
         descriptorId: browseDescriptorId,
         descriptorIdHex,
@@ -299,6 +299,7 @@ function ingestBrowseHostBody(
         hops: packetHeader.hops,
       },
       payload,
+      target,
     );
   }
 
@@ -312,6 +313,8 @@ export async function browsePeer(
   descriptorId: Buffer,
 ): Promise<number> {
   const target = resolveBrowseTarget(transfers, targetSpec);
+  if (transfers.config().blockedIps.includes(target.host))
+    throw new Error("blocked browse address");
   const socket = transfers.createConnection({
     host: target.host,
     port: target.port,
@@ -329,7 +332,7 @@ export async function browsePeer(
 
     return ingestBrowseHostBody(
       transfers,
-      target.peer,
+      target,
       decodeBrowseHostBody(headers, body),
       descriptorId,
     );

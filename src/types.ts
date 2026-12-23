@@ -139,6 +139,8 @@ export type ShareFile = {
 };
 
 export type SearchHit = {
+  /** A local peer supplied this local endpoint within its permitted scope. */
+  localReferral?: true;
   resultNo: number;
   queryIdHex: string;
   queryHops: number;

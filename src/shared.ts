@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
 
@@ -58,6 +59,29 @@ export async function ensureDir(p: string): Promise<void> {
   }
 }
 
+/** Write private state without opening a predictable temporary link. */
+export async function writeAtomicText(
+  file: string,
+  contents: string,
+): Promise<void> {
+  const temporary = path.join(
+    path.dirname(file),
+    `.gnutonium-${randomUUID()}.tmp`,
+  );
+  const handle = await fsp.open(temporary, "wx", 0o600);
+  try {
+    try {
+      await handle.writeFile(contents, "utf8");
+    } finally {
+      await handle.close();
+    }
+    await fsp.rename(temporary, file);
+  } catch (error) {
+    await fsp.unlink(temporary).catch(() => undefined);
+    throw error;
+  }
+}
+
 async function* walkFilesRecursive(
   dir: string,
 ): AsyncGenerator<string, void, void> {
@@ -111,8 +135,26 @@ export function bytesToIpLE(buf: Buffer): string {
 
 /** Make a peer filename a single portable filesystem component. */
 export function safeFileName(name: string): string {
+  // Reserve space for the job ID, .part and collision suffixes. Bound the
+  // name in UTF-8 bytes without splitting a character or hiding its suffix.
+  if (Buffer.byteLength(name) > 224) {
+    const ext = path.extname(name);
+    const suffix = Buffer.byteLength(ext) <= 32 ? ext : "";
+    const limit = 224 - Buffer.byteLength(suffix);
+    let prefix = "";
+    let bytes = 0;
+    for (const char of name) {
+      bytes += Buffer.byteLength(char);
+      if (bytes > limit) break;
+      prefix += char;
+    }
+    name = prefix + suffix;
+  }
   const cleaned = name
-    .replace(/[<>:"|?*\\/\x00-\x1f\x7f-\x9f]/g, "_")
+    .replace(
+      /[<>:"|?*\\/\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,
+      "_",
+    )
     .replace(/[. ]+$/, "");
   if (!cleaned) return "_";
   // Windows treats these as devices even with an extension or spaces.

@@ -1,6 +1,7 @@
 import {
   printDownloadInfo,
   printDownloads,
+  printQueries,
   printResultInfo,
   printResultMagnet,
   printResults,
@@ -99,8 +100,10 @@ async function act(
     return jobAction(command, target, node, log);
   if (target.domain === "searches") {
     const search = ensureSearch(node, target);
-    if (command.name === "clear") node.clearResults(search.id);
-    else {
+    if (command.name === "clear") {
+      node.clearResults(search.id);
+      log(`Cleared search q${search.number}.`);
+    } else {
       log(`q${search.number}: ${JSON.stringify(search.search)}`);
       printResults(node, log, search.id);
     }
@@ -150,18 +153,17 @@ export async function executeSelection(
   node: BatchNode,
   log: (line: string) => void,
 ): Promise<CommandOutcome> {
-  const targets = resolveSelector(
-    command.selector,
-    takeSnapshot(node, command.selector.domain),
-  );
+  const snapshot = takeSnapshot(node, command.selector.domain);
+  const targets = resolveSelector(command.selector, snapshot);
   validateDestination(command, targets);
   const outcome = emptyOutcome();
   if (!targets.length) {
-    log(
-      command.name === "results"
-        ? "no searches"
-        : `no matching ${command.selector.domain}; no actions taken`,
-    );
+    const domain = command.selector.domain;
+    if (command.name === "results" && !snapshot.length)
+      printQueries([], log);
+    else if (command.name === "downloads" && !snapshot.length)
+      printDownloads(node, log);
+    else log(`No matching ${domain}.`);
     return outcome;
   }
   if (command.name === "downloads") {
@@ -180,7 +182,9 @@ function validateDestination(
     command.destination !== undefined &&
     targets.length !== 1
   )
-    throw new Error("a destination requires exactly one unique result");
+    throw new Error(
+      "choose a file path for one result at a time, e.g. download 3 linux.iso",
+    );
 }
 function listDownloads(
   targets: Target[],
@@ -247,8 +251,15 @@ function summarize(
   outcome: CommandOutcome,
   log: (line: string) => void,
 ): void {
-  if (count < 2 && !outcome.failures) return;
-  log(
-    `${command.name}: ${outcome.successes} succeeded, ${outcome.noops} no-op, ${outcome.failures} failed${command.name === "download" ? `; ${count} input results, ${outcome.createdJobs.length} created jobs` : ""}`,
-  );
+  if (count < 2) return;
+  if (command.name === "download") {
+    const added = outcome.createdJobs.length;
+    log(
+      `${count} results, ${added} new download${added === 1 ? "" : "s"}${outcome.failures ? `, ${outcome.failures} failed` : ""}.`,
+    );
+  } else if (outcome.failures || outcome.noops) {
+    log(
+      `${command.name}: ${outcome.successes} succeeded, ${outcome.noops} unchanged, ${outcome.failures} failed`,
+    );
+  }
 }

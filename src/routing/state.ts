@@ -3,6 +3,35 @@ import type { Route } from "../types";
 import { seenKey } from "./descriptors/seen";
 import type { MessageRouter } from "./router";
 
+/** Bound peer-controlled state even when arrivals outpace TTL cleanup. */
+export class RoutingCache<T> extends Map<string, T> {
+  constructor(
+    private readonly limit: number,
+    private readonly keepLocal = false,
+  ) {
+    super();
+  }
+
+  override set(key: string, value: T): this {
+    if (this.keepLocal && this.get(key) === LOCAL_ROUTE) return this;
+    // Refresh insertion order and evict in batches to avoid repeatedly
+    // walking past active local searches when the table is full.
+    this.delete(key);
+    if (this.size >= this.limit) this.evictOldest();
+    if (this.size >= this.limit && value !== LOCAL_ROUTE) return this;
+    return super.set(key, value);
+  }
+
+  private evictOldest(): void {
+    let remaining = Math.ceil(this.limit / 8);
+    for (const [oldest, entry] of this) {
+      if (this.keepLocal && entry === LOCAL_ROUTE) continue;
+      this.delete(oldest);
+      if (--remaining === 0) break;
+    }
+  }
+}
+
 /** Record a descriptor's deduplication key and arrival time. */
 export function markSeen(
   router: MessageRouter,

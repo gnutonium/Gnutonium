@@ -9,7 +9,7 @@ const STATUS_LABEL: Record<DownloadStatus, string> = {
   verifying: "Verifying",
   complete: "Complete",
   failed: "Failed",
-  verification_failed: "Bad hash",
+  verification_failed: "Mismatch",
 };
 const ORDER: DownloadStatus[] = [
   "active",
@@ -138,7 +138,7 @@ export function renderStatus(
   const visible = jobs.slice(start, start + capacity);
   const lines = visible.map((row) => tableRow(row, width));
   if (!jobs.length && !state.downloadError && capacity)
-    lines.push("No downloads");
+    lines.push("No downloads. Start one at the Gnutonium prompt.");
   const footer = jobs.length
     ? `${start + 1}–${start + visible.length} / ${jobs.length}`
     : "";
@@ -146,7 +146,7 @@ export function renderStatus(
     ...header,
     ...lines,
     ...Array(Math.max(0, capacity - lines.length)).fill(""),
-    footer,
+    [footer, "q close", "↑/↓ scroll"].filter(Boolean).join("   "),
   ]
     .slice(0, height)
     .map((line) => fit(line, width))

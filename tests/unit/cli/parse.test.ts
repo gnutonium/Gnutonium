@@ -73,7 +73,19 @@ describe("strict scanner and command language", () => {
         expect(help).toContain(alias);
     }
     expect(help).toContain("incomplete files");
-    expect(help).toContain("Missing explicit IDs");
+    expect(help).toContain("Finished files stay on disk");
+    expect(help).toContain("Press Tab");
+    for (const line of help.split("\n"))
+      expect(line.length).toBeLessThanOrEqual(80);
+    const examples = help
+      .split("Examples\n")[1]!
+      .split("\n\n")[0]!
+      .split("\n");
+    expect(examples.length).toBeGreaterThan(0);
+    for (const example of examples) {
+      const command = example.trim().split(/  +/)[0]!;
+      expect(parsed(command)).toBeTruthy();
+    }
   });
   test("diagnostics point to offending raw input", () => {
     const line = "remove d1,  actve";
@@ -84,7 +96,7 @@ describe("strict scanner and command language", () => {
       line.slice(result.diagnostic.span.start, result.diagnostic.span.end),
     ).toBe("actve");
     expect(result.diagnostic.suggestion).toBe("active");
-    expect(result.diagnostic.usage).toBe("remove <selector>");
+    expect(result.diagnostic.usage).toBe("remove <download>");
   });
 });
 for (const line of [

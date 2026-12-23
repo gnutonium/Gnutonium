@@ -31,6 +31,11 @@ function hit(patch: Partial<SearchHit> = {}): SearchHit {
 
 describe("transfer planning", () => {
   test("parses HTTP byte ranges", () => {
+    expect(parseByteRange("bytes=0-", 0)).toEqual({
+      start: 0,
+      end: -1,
+      partial: false,
+    });
     expect(parseByteRange(undefined, 10)).toEqual({
       start: 0,
       end: 9,

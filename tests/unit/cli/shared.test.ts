@@ -81,16 +81,16 @@ describe("cli_shared", () => {
 
     expect(logs).toEqual([
       "peers=2 shares=1 results=999 knownPeers=9",
-      "no peers",
+      "No peers connected. Gnutonium will keep looking.",
       [
         "Id  Flags  Peer          Agent",
         "--  -----  ------------  --------",
         "p1  OZLU   1.2.3.4:6346  Peer/1.0",
         "p2  I---   5.6.7.8:6346  -",
       ].join("\n"),
-      "no shared files",
+      "No shared files. Add files to your shared folder and run rescan.",
       '#1 123B "folder/\\"song\\".mp3"',
-      "no results",
+      "No matches.",
     ]);
   });
 
@@ -207,7 +207,7 @@ describe("cli_shared", () => {
     printDownloads(node, (msg) => logs.push(msg));
 
     expect(logs).toEqual([
-      "no downloads",
+      "No downloads. Use download with a result number, e.g. download 3.",
       [
         "Id  Status  Done      Size  File",
         "--  ------  ----  --------  ---------",
@@ -250,20 +250,20 @@ describe("cli_shared", () => {
         "result: #12",
         'file: "zz-top.bin"',
         "size: 1.2 kb (1200B)",
-        "remote: 10.0.0.2:6346",
-        "speed: 512KB/s",
-        "file index: 7",
-        `servent id: ${"bb".repeat(16)}`,
-        `query id: ${"aa".repeat(16)}`,
-        "query hops: 2",
-        "via peer: p7",
-        "sha1 urn: urn:sha1:TXZM6VTBVPDC7YVN7RPM3FLDXUAH6HA2",
-        "other urns: -",
+        "source: 10.0.0.2:6346",
         "metadata:",
         "  128 kbps",
-        "vendor: LIME",
-        "needs push: false",
-        "busy: true",
+        "This peer is busy.",
+        "",
+        "Connection details",
+        "  speed: 512KB/s",
+        "  vendor: LIME",
+        "  via peer: p7",
+        "  query hops: 2",
+        "  file index: 7",
+        `  servent id: ${"bb".repeat(16)}`,
+        `  query id: ${"aa".repeat(16)}`,
+        "  sha1 urn: urn:sha1:TXZM6VTBVPDC7YVN7RPM3FLDXUAH6HA2",
       ].join("\n"),
       "magnet:?xt=urn%3Asha1%3ATXZM6VTBVPDC7YVN7RPM3FLDXUAH6HA2&xl=1200&dn=zz-top.bin",
     ]);
@@ -324,7 +324,7 @@ describe("cli_shared", () => {
     expect(logs[0]).toContain("s1: 127.0.0.1:6346");
     expect(logs[0]).toContain("original result: #740");
     expect(logs[0]).toContain("attempts: 2");
-    expect(logs[0]).toContain("consecutive attempts without progress: 1");
+    expect(logs[0]).toContain("attempts without progress: 1");
     expect(logs[0]).toContain('last error: "download timeout"');
     expect(logs[0]).toContain('partial file: "/incomplete/d5.part"');
     expect(() => printDownloadInfo(node, "d9", () => {})).toThrow(
@@ -367,6 +367,16 @@ describe("cli_shared", () => {
       exec: [],
       version: false,
     });
+  });
+
+  test("help flags work before startup and respect option values", () => {
+    for (const flag of ["-h", "--help"]) {
+      expect(parseCli(["run", flag], "config.json").command).toBe("help");
+      for (const option of ["--exec", "--config"])
+        expect(parseCli([option, flag], "config.json").command).toBe(
+          "run",
+        );
+    }
   });
 
   test("parses version flags without interpreting option values as flags", () => {

@@ -1,10 +1,20 @@
 # Contributor Guide
 
-Repository internals and verification workflows live here. For embedding the engine in an application, see [DEVELOPER.md](DEVELOPER.md).
+## Run from source
+
+Use Bun 1.4.4 or newer. From the repository root, choose an empty data directory so the test client shares only the files you put there.
+
+```sh
+bun install
+bun run bin/gnutonium.ts init --config ../gnutonium-data/gnutella.json
+bun run bin/gnutonium.ts run --config ../gnutonium-data/gnutella.json
+```
+
+See the [command guide](CLI.md) for the interactive session and the [library guide](DEVELOPER.md) for the TypeScript API.
 
 ## Reading the Protocol Implementation
 
-Start at [servent.ts](src/servent.ts). Its constructor connects the owners;
+Start at [servent.ts](src/servent.ts). Its constructor connects the services.
 `start()` and `stop()` show their lifecycles. The CLI enters through
 [bin/gnutonium.ts](bin/gnutonium.ts), while library consumers enter through
 [src/protocol.ts](src/protocol.ts).
@@ -15,7 +25,7 @@ The source tree groups runtime code with the decisions and types it owns:
 src/
   servent.ts             Application composition and public actions
   protocol.ts            Public library exports
-  cli*.ts                Commands, output, and interactive monitoring
+  cli.ts and cli/        Commands, output, and interactive monitoring
   connections/           Dialing, ingress, handshakes, and peer sessions
     policy/              Handshake headers, capabilities, and admission rules
     topology/            Peer roles and connection-slot decisions
@@ -68,47 +78,29 @@ Follow one flow at a time:
    [discovery/local_address.ts](src/discovery/local_address.ts) owns endpoint
    confidence. [config/runtime.ts](src/config/runtime.ts) provides detached
    settings; [config/document.ts](src/config/document.ts) loads and saves the
-   existing document format. Share and download stores stay with those owners.
+   existing document format. Share and download stores live in their respective folders.
 
-Unit tests follow the same domain directories under `tests/unit/`.
-`tests/unit/servent/` covers behavior spanning several owners; reusable node
-and socket fixtures live in `tests/helpers/`. Read
-[tests/integration/protocol.test.ts](tests/integration/protocol.test.ts)
-alongside the query and transfer flows to see small working networks.
+Gnutonium identifies itself with vendor code `NIUM`. When space is limited, it prioritizes eligible Gnutonium peers in [cache lookups](src/discovery/gwebcache/bootstrap.ts), [handshake referrals](src/connections/handshake.ts) and [cached pong replies](src/routing/descriptors/pong_cache.ts).
 
-Run `bun run verify` for deterministic checks and standalone builds. See
-[tests/interop/README.md](tests/interop/README.md) for pinned GTK-Gnutella
-checks and [acceptance.json](tests/interop/acceptance.json) for recorded
-compatibility results.
+## Working on the CLI
 
-Verification has a 600-second overall deadline. Override it with
-`GNUTONIUM_VERIFY_TIMEOUT_SEC=900 bun run verify` when needed. On timeout
-(exit 124), interruption, or command failure, its supervisor terminates the
-verification process groups, including detached groups created by nested
-supervisors, then sends SIGKILL after a two-second grace period if processes
-remain. Inherited environment markers identify detached descendants even
-after their original parents exit. This uses Unix process groups and `ps`,
-matching the Bash verification scripts.
+[Command definitions](src/cli/commands.ts) supply the parser, help text and tab completion. Both interactive input and `--exec` go through the [command runner](src/cli/runner.ts). When changing a command, check both paths and update the [command guide](CLI.md).
 
-## Import Organization
+## Check a change
 
-Run `bun run imports:organize` to organize imports across `src`, `bin`,
-`tests`, and TypeScript scripts. It moves imports above declarations, then
-uses TypeScript's language service to sort and merge imports and remove
-unused bindings, followed by the repository's Prettier settings. Shebangs,
-file headers, and directive prologues are preserved.
+- Run `bun run imports:organize` to sort imports and format TypeScript. Use `bun run imports:check` to check without writing.
+- Run `bun run verify` for the full test suite and standalone builds. To extend the ten-minute deadline, use `GNUTONIUM_VERIFY_TIMEOUT_SEC=900 bun run verify`.
+- Unit tests mirror the source folders under `tests/unit/`. Cross-module tests live in `tests/unit/servent/`, with shared fixtures in `tests/helpers/`.
+- [Protocol integration tests](tests/integration/protocol.test.ts) run small local networks. [GTK-Gnutella interoperability checks](tests/interop/README.md) run separately.
 
-`bun run fix` includes this step. `bun run imports:check` checks without
-writing; `bun run verify` includes that check to keep the layout consistent.
+The terminal tests use local peers and temporary directories. They run on Linux and macOS. To check a compiled binary, set `GNUTONIUM_CLI_BINARY` to its absolute path.
 
-### Session command language
-
-`src/cli.ts` composes terminal events, completion, and shutdown. The command language lives in `src/cli/`: `tokens.ts` scans strict submissions and tolerant edits; `commands.ts` defines typed parsing, aliases, and help; `parse.ts` returns diagnostics; `selectors.ts` parses intervals; `resolve.ts` freezes target membership from owner snapshots; `batch.ts` and `execute.ts` invoke owner APIs; `runner.ts` serializes REPL and scripted input; `complete.ts` supplies candidates and replacement spans. No CLI-owned search or download state is retained.
-
-The CLI integration tests use temporary directories and localhost-only cache/peer fixtures. `tests/integration/cli_pty.test.ts` uses Bun's real PTY support to check Tab, multiple candidates, middle-of-line edits during monitor/throbber redraw, rapid submissions, quit, and Ctrl-C during sleep. These PTY tests run on Linux/macOS and are skipped on Windows. After building, repeat the process and PTY scenarios against a host binary:
-
-```bash
+```sh
 GNUTONIUM_CLI_BINARY="$PWD/dist/gnutonium-linux-x64" bun test tests/integration/cli.test.ts tests/integration/cli_pty.test.ts
 ```
 
-The command-language implementation was verified with Bun 1.4.2 and the compiled Linux x64 binary. All eleven configured targets compile; interactive behavior on macOS, Windows, ARM64, and musl has not been runtime-tested here.
+## Deployment notes
+
+The Docker image runs as UID/GID `65532:65532`. Mount a named volume at `/data` or grant that user write access to the bind-mounted directory.
+
+On an Ubuntu load-test host, `scripts/digital-ocean.sh` defaults to TCP port 6346. When invoked as root, it installs the runtime under `/opt/gnutonium` and runs the client as `gnutonium` with state in `/var/lib/gnutonium`. Use `GNUTONIUM_USER`, `GNUTONIUM_RUNTIME_ROOT`, `GNUTONIUM_STATE_DIR` and `CONFIG_PATH` to override these defaults. The service account needs access to the settings directory.

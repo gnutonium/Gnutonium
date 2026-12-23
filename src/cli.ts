@@ -2,6 +2,7 @@ import path from "node:path";
 import process from "node:process";
 import readline from "node:readline";
 import { completionContext, readlineCompletion } from "./cli/complete";
+import { STARTUP_HELP } from "./cli/help";
 import { safeTerminalText } from "./cli/output";
 import { CommandRunner, runExecCommands } from "./cli/runner";
 import { watchStatus } from "./cli/status";
@@ -16,7 +17,7 @@ import {
 } from "./const";
 import { GnutellaServent, loadDoc, writeDoc } from "./protocol";
 import { sleep } from "./shared";
-import type { GnutellaEvent } from "./types";
+import type { GnutellaEvent, ParsedCli } from "./types";
 
 type MonitorLogEntry = {
   line: string;
@@ -426,6 +427,12 @@ function startRepl(
     errMsg,
   );
   if (!process.stdin.isTTY) return null;
+  if (!execCmds.length) {
+    log(
+      session,
+      `Shared folder: ${session.node.config().downloadsDir}\nType help for commands. Press Tab for suggestions.`,
+    );
+  }
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
@@ -469,8 +476,15 @@ export async function main(
     console.log(APP_VERSION);
     return;
   }
+  if (cli.command === "help") {
+    console.log(STARTUP_HELP);
+    return;
+  }
   if (cli.command === "status") {
-    if (cli.exec.length) throw new Error("status does not accept --exec");
+    if (cli.exec.length)
+      throw new Error(
+        "gnutonium status does not accept --exec. Try gnutonium run --exec instead.",
+      );
     await watchStatus(cli.config);
     return;
   }
@@ -481,8 +495,17 @@ export async function main(
     return;
   }
   if (cli.command !== "run")
-    throw new Error(`unsupported command ${cli.command}`);
+    throw new Error(
+      `Unknown command "${cli.command}". Try gnutonium --help.`,
+    );
 
+  await runClient(cli, notifyUpdate);
+}
+
+async function runClient(
+  cli: ParsedCli,
+  notifyUpdate: typeof notifyOfUpdate,
+) {
   const doc = await loadDoc(cli.config);
   const node = new GnutellaServent(cli.config, doc);
   const session = createCliSession(node);

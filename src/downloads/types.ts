@@ -11,6 +11,7 @@ export type DownloadStatus =
 
 export type DownloadSource = Pick<
   SearchHit,
+  | "localReferral"
   | "resultNo"
   | "queryIdHex"
   | "queryHops"

@@ -1,3 +1,7 @@
+import {
+  isAllowedPeerReferral,
+  isRoutableIpv4,
+} from "../discovery/addresses";
 import { ts } from "../shared";
 import type { GnutellaEventListener, SearchHit } from "../types";
 import { parseQueryHit } from "../wire/codec";
@@ -9,9 +13,21 @@ type ResultOrigin = {
   viaPeerKey: string;
 };
 
+const MAX_RESULTS = 1000;
+const MAX_RESULT_TEXT_BYTES = 8 * 1024 * 1024;
+
+// Include a per-string allowance so many tiny fields also consume the budget.
+function resultCost(hit: SearchHit): number {
+  let bytes = 2 * hit.fileName.length;
+  for (const fields of [hit.urns, hit.metadata])
+    for (const field of fields ?? []) bytes += 32 + 2 * field.length;
+  return bytes;
+}
+
 /** Stores numbered search results and emits result events. */
 export class SearchResults {
-  private results: SearchHit[] = [];
+  private readonly results: SearchHit[] = [];
+  private retainedBytes = 0;
 
   /** Attach the result event listener. */
   constructor(
@@ -23,6 +39,7 @@ export class SearchResults {
   ingest(
     origin: ResultOrigin,
     packet: ReturnType<typeof parseQueryHit>,
+    reporterHost?: string,
   ): void {
     for (const result of packet.results) {
       const hit: SearchHit = {
@@ -42,7 +59,20 @@ export class SearchResults {
         needsPush: packet.flagPush,
         busy: packet.flagBusy,
       };
+      if (!isRoutableIpv4(packet.ip)) {
+        if (isAllowedPeerReferral(packet.ip, reporterHost))
+          hit.localReferral = true;
+        else hit.needsPush = true;
+      }
+      const bytes = resultCost(hit);
+      if (bytes > MAX_RESULT_TEXT_BYTES) continue;
       this.results.push(hit);
+      this.retainedBytes += bytes;
+      if (
+        this.results.length > 1024 ||
+        this.retainedBytes > MAX_RESULT_TEXT_BYTES
+      )
+        this.prune();
       this.emit({
         type: "QUERY_RESULT",
         at: ts(),
@@ -71,7 +101,10 @@ export class SearchResults {
 
   /** Keep only the newest thousand search results. */
   prune(): void {
-    if (this.results.length > 1000)
-      this.results = this.results.slice(-1000);
+    while (
+      this.results.length > MAX_RESULTS ||
+      this.retainedBytes > MAX_RESULT_TEXT_BYTES
+    )
+      this.retainedBytes -= resultCost(this.results.shift()!);
   }
 }
