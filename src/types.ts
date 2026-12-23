@@ -44,6 +44,7 @@ export type CliNode = {
   getResult(resultNo: number): CliSearchResult;
   getShares(): ShareSummary[];
   getStatus(): NodeStatus;
+  getNetworkStatus?(): NetworkStatus;
 };
 
 export type ParsedCli = {
@@ -56,6 +57,7 @@ export type ParsedCli = {
 export type PeerAddr = { host: string; port: number };
 export type PeerState = Record<string, number>;
 export type Route = { peerKey: string; ts: number };
+export type Mode = "auto" | "leaf" | "ultra";
 type NodeMode = "leaf" | "ultrapeer";
 export type PeerRole = "leaf" | "ultrapeer";
 
@@ -189,7 +191,9 @@ export type ConfigDoc = {
     advertisedPort?: number;
     blockedIps?: string[];
     gwebCaches?: CacheState;
-    ultrapeer: boolean;
+    mode?: Mode;
+    /** @deprecated Use mode instead. */
+    ultrapeer?: boolean;
     maxConnections?: number;
     maxUltrapeerConnections?: number;
     maxLeafConnections?: number;
@@ -219,6 +223,9 @@ export type RuntimeConfig = {
   advertisedPort?: number;
   blockedIps: string[];
   gwebCaches: CacheState;
+  mode: Mode;
+  /** The connection limit follows the current role when no override was supplied. */
+  useDefaultMeshLimit?: boolean;
   ultrapeer: boolean;
   monitorIgnoreEvents: string[];
   nodeMode: NodeMode;
@@ -271,6 +278,19 @@ export type PeerInfo = {
   userAgent?: string;
   compression: boolean;
   tls: boolean;
+};
+
+export type NetworkStatus = {
+  mode: Mode;
+  role: NodeMode;
+  upnp: NatStatus["state"] | "pending";
+  reachability: "unknown" | "checking" | "verified";
+  advertisedHost: string;
+  advertisedPort: number;
+  uptimeSec: number;
+  ultrapeers: number;
+  leaves: number;
+  reason?: string;
 };
 
 export type NodeStatus = {

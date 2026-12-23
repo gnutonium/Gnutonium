@@ -20,6 +20,7 @@ function runtime(patch: Partial<RuntimeConfig> = {}): RuntimeConfig {
     advertisedPort: 7777,
     blockedIps: ["66.132.55.12"],
     gwebCaches: createCacheState(["http://cache.example.com/gcache.php"]),
+    mode: "ultra",
     ultrapeer: true,
     monitorIgnoreEvents: ["PONG"],
     nodeMode: "ultrapeer",
@@ -166,7 +167,7 @@ describe("persistence document builders", () => {
       blocked_ips: ["66.132.55.12"],
       gwebcaches: createCacheState(["http://cache.example.com/gcache.php"])
         .entries,
-      ultrapeer: true,
+      mode: "ultra",
       max_ultrapeer_connections: 4,
       max_leaf_connections: 8,
       max_ttl: 7,
@@ -222,7 +223,7 @@ describe("persistence document builders", () => {
         gwebcaches: createCacheState([
           "http://cache.example.com/gcache.php",
         ]).entries,
-        ultrapeer: true,
+        mode: "ultra",
         max_ultrapeer_connections: 4,
         max_leaf_connections: 8,
         max_ttl: 7,

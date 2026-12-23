@@ -2,6 +2,7 @@ import net from "node:net";
 import path from "node:path";
 import { trimPeerState, writeDoc } from "./config/document";
 import { RuntimeConfiguration } from "./config/runtime";
+import { AutoMode, roleConditions } from "./connections/auto_mode";
 import { PeerConnections } from "./connections/connections";
 import { LocalAddress } from "./discovery/local_address";
 import { PeerDiscovery } from "./discovery/runtime";
@@ -28,6 +29,7 @@ import type {
   GnutellaServentCollaboratorOverrides,
   GnutellaServentCollaborators,
   GnutellaServentOptions,
+  NetworkStatus,
   NodeStatus,
   PeerInfo,
   RuntimeConfig,
@@ -63,6 +65,7 @@ export class GnutellaServent {
   });
   protected readonly downloadManager: DownloadManager;
   protected readonly transfers: TransferService;
+  private readonly autoMode = new AutoMode();
   private readonly nat: NatService;
   private timers: NodeJS.Timeout[] = [];
   private startedAtMs: number;
@@ -249,7 +252,10 @@ export class GnutellaServent {
       () => this.refreshShares(),
       "SHARE_RESCAN",
     );
-    this.schedule(5000, () => this.pruneMaps());
+    this.schedule(5000, () => {
+      this.maintainRole();
+      this.pruneMaps();
+    });
     this.scheduleRecurringTask(
       c.reconnectIntervalSec * 1000,
       () => this.discovery.connectKnownPeers(),
@@ -328,8 +334,10 @@ export class GnutellaServent {
       this.discovery.gwebCacheBootstrapState.registry = structuredClone(
         patch.gwebCaches,
       );
+    const previous = this.connections.nodeMode();
     const result = this.configuration.update(patch);
     this.doc.config = this.configuration.persistedConfig();
+    if (result.nodeMode !== previous) this.renewHandshakes();
     return result;
   }
 
@@ -346,6 +354,23 @@ export class GnutellaServent {
       shares: this.shareLibrary.shares.length,
       results: this.search.resultCount,
       knownPeers: this.getKnownPeers().length,
+    };
+  }
+
+  /** Report the saved preference, negotiated role and current TCP evidence. */
+  getNetworkStatus(): NetworkStatus {
+    const input = roleConditions(this.connections, this.startedAtMs);
+    return {
+      mode: input.config.mode,
+      role: input.config.nodeMode,
+      reachability: input.reachability,
+      upnp: this.nat.status(),
+      advertisedHost: input.host,
+      advertisedPort: this.localAddress.currentAdvertisedPort(),
+      uptimeSec: Math.floor(input.uptime / 1000),
+      ultrapeers: this.connections.connectedMeshPeerCount(),
+      leaves: this.connections.connectedLeafCount(),
+      reason: this.autoMode.reason(input),
     };
   }
 
@@ -511,6 +536,29 @@ export class GnutellaServent {
       () =>
         void task().catch((e) => this.emitMaintenanceError(operation, e)),
     );
+  }
+
+  private renewHandshakes(): void {
+    // X-Ultrapeer is negotiated once. Keep the listener and transfers alive.
+    for (const session of [...this.connections.sessions.values()]) {
+      session.close("local role changed");
+      session.peer.socket.destroy();
+    }
+    if (this.connections.server && !this.stopped)
+      void this.discovery
+        .connectKnownPeers()
+        .catch((e) => this.emitMaintenanceError("RECONNECT", e));
+  }
+
+  protected maintainRole(): void {
+    if (this.stopped) return;
+    this.connections.connectBack.poll();
+    const input = roleConditions(this.connections, this.startedAtMs);
+    const role = this.autoMode.select(input);
+    if (role !== input.config.nodeMode) {
+      this.configuration.selectRole(role);
+      this.renewHandshakes();
+    }
   }
 
   protected pruneMaps(): void {

@@ -23,6 +23,10 @@ export class TestServent extends PublicServent {
   override schedule(...args: Parameters<PublicServent["schedule"]>): void {
     super.schedule(...args);
   }
+  /** Run one role evaluation with the injected clock. */
+  override maintainRole(): void {
+    super.maintainRole();
+  }
   /** Expose expiration cleanup to tests. */
   override pruneMaps(): void {
     super.pruneMaps();

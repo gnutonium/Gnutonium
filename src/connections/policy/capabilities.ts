@@ -58,6 +58,7 @@ function baseFeatureHeaders(
   policy: LocalHandshakePolicy,
 ): Record<string, string> {
   const headers: Record<string, string> = { "x-requeries": "False" };
+  headers["vendor-message"] = "0.2";
   if (policy.enableQrp)
     headers["x-query-routing"] = policy.queryRoutingVersion || "0.1";
   if (policy.enableCompression) headers["accept-encoding"] = "deflate";

@@ -124,6 +124,8 @@ export async function connectPeer06(
         );
         if (!result) return;
 
+        if (connections.nodeMode() !== c.nodeMode)
+          throw new Error("local role changed during handshake");
         const { caps, role, rest, finalHeadersWithRemote } = result;
         const acceptance = connections.canAcceptPeerRole(role);
         if (!acceptance.ok) {
@@ -185,6 +187,10 @@ export async function connectPeer06(
         void connections
           .upgradeSocketToTls(socket, "client", rest)
           .then((tlsSocket) => {
+            if (connections.nodeMode() !== c.nodeMode) {
+              tlsSocket.destroy();
+              throw new Error("local role changed during TLS upgrade");
+            }
             emitHandshakeDebug(
               connections,
               "outbound",

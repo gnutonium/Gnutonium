@@ -57,6 +57,7 @@ export const TYPE = {
   PONG: 0x01,
   BYE: 0x02,
   ROUTE_TABLE_UPDATE: 0x30,
+  VENDOR: 0x31,
   PUSH: 0x40,
   QUERY: 0x80,
   QUERY_HIT: 0x81,
@@ -67,6 +68,7 @@ export const TYPE_NAME: Record<number, string> = {
   [TYPE.PONG]: "PONG",
   [TYPE.BYE]: "BYE",
   [TYPE.ROUTE_TABLE_UPDATE]: "ROUTE_TABLE_UPDATE",
+  [TYPE.VENDOR]: "VENDOR",
   [TYPE.PUSH]: "PUSH",
   [TYPE.QUERY]: "QUERY",
   [TYPE.QUERY_HIT]: "QUERY_HIT",
@@ -74,6 +76,7 @@ export const TYPE_NAME: Record<number, string> = {
 
 export const CANONICAL_HEADER_NAMES: Record<string, string> = {
   "user-agent": "User-Agent",
+  "vendor-message": "Vendor-Message",
   "x-ultrapeer": "X-Ultrapeer",
   "x-ultrapeer-needed": "X-Ultrapeer-Needed",
   "x-query-routing": "X-Query-Routing",

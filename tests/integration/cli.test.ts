@@ -31,6 +31,7 @@ test("real --exec monitor reports complete handshake capabilities", async () => 
         const commands = [
           "monitor all",
           `connect 127.0.0.1:${remoteConfig.doc.config.listenPort}`,
+          "status",
           "quit",
         ];
         const child = Bun.spawn(
@@ -50,6 +51,10 @@ test("real --exec monitor reports complete handshake capabilities", async () => 
         expect(stdout).toContain("[hs outbound connect-sent]");
         expect(stdout).toContain("[hs outbound response-recv]");
         expect(stdout).toContain("X-Query-Routing=0.2");
+        expect(stdout).toContain(
+          "mode=ultra role=ultrapeer reachability=unknown",
+        );
+        expect(stdout).toContain("Vendor-Message=0.2");
         expect(stdout).toContain("X-Ultrapeer-Query-Routing=0.1");
         expect(stdout).toContain("X-Max-TTL=4");
         expect(stdout).toContain("X-Requeries=False");

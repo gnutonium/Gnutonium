@@ -3,6 +3,7 @@ import {
   applyRuntimeConfigPatch,
   configDocForRuntime,
   runtimeConfigFor,
+  withActiveRole,
 } from "./document";
 
 /** Owns runtime settings and returns detached snapshots. */
@@ -33,6 +34,12 @@ export class RuntimeConfiguration {
       structuredClone(patch),
     );
     return this.snapshot();
+  }
+
+  /** Switch only the active role of an automatic node. */
+  selectRole(role: RuntimeConfig["nodeMode"]): void {
+    if (this.value.mode === "auto")
+      this.value = withActiveRole(this.value, role);
   }
 
   /** Return a detached copy of persistable settings. */

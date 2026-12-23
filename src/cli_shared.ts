@@ -143,6 +143,13 @@ export function printStatus(
   log(
     `peers=${status.peers} shares=${status.shares} results=${displayResultCount(status.results)} knownPeers=${status.knownPeers}`,
   );
+  const network = node.getNetworkStatus?.();
+  if (network) {
+    log(
+      `mode=${network.mode} role=${network.role} reachability=${network.reachability} upnp=${network.upnp} advertised=${network.advertisedHost}:${network.advertisedPort} uptime=${network.uptimeSec}s ultrapeers=${network.ultrapeers} leaves=${network.leaves}`,
+    );
+    if (network.reason) log(`role decision: ${network.reason}`);
+  }
 }
 
 /** Print connected peers and their capabilities. */

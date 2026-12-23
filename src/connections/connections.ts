@@ -9,6 +9,7 @@ import type {
   RuntimeConfig,
 } from "../types";
 import type { DescriptorHeader } from "../wire/types";
+import { ConnectBack } from "./connect_back";
 import * as handshake from "./handshake";
 import * as lifecycle from "./lifecycle";
 import * as outboundHandshake from "./outbound_handshake";
@@ -61,6 +62,7 @@ type ConnectionDependencies = {
 
 /** Owns peer dialing, handshakes, sessions, and transport. */
 export class PeerConnections {
+  readonly connectBack = new ConnectBack(this);
   readonly peers = new Map<string, Peer>();
   readonly sessions = new Map<string, PeerSession>();
   private readonly sockets = new SocketRegistry();

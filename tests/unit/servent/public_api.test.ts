@@ -160,7 +160,8 @@ describe("protocol config and public helpers", () => {
         ...KNOWN_CACHES,
       ]);
       expect(persisted.config.max_connections).toBeUndefined();
-      expect(persisted.config.max_ultrapeer_connections).toBe(3);
+      expect(persisted.config.mode).toBe("auto");
+      expect(persisted.config.max_ultrapeer_connections).toBeUndefined();
       expect(persisted.config.max_leaf_connections).toBe(100);
       expect(persisted.config.data_dir).toBe(path.join(dir, "nested"));
       expect(persisted.config.log_ignore).toBeUndefined();
@@ -419,7 +420,11 @@ describe("protocol config and public helpers", () => {
       expect(camelLoaded.config.advertisedPort).toBeUndefined();
       expect(camelLoaded.config.dataDir).toBe(dir);
       expect(camelLoaded.config.maxConnections).toBeUndefined();
-      expect(camelLoaded.config.maxUltrapeerConnections).toBe(3);
+      expect(camelLoaded.config.maxUltrapeerConnections).toBeUndefined();
+      expect(
+        new GnutellaServent(configPath, camelLoaded).config()
+          .maxUltrapeerConnections,
+      ).toBe(3);
       expect(camelLoaded.config.maxLeafConnections).toBe(100);
       expect(camelLoaded.config.maxTtl).toBe(4);
       expect(camelLoaded.config.monitorIgnoreEvents).toBeUndefined();

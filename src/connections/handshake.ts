@@ -146,11 +146,15 @@ export function handleUndecidedProbe(
   connections: PeerConnections,
   ctx: ProbeCtx,
 ): void {
-  if (ctx.buf.length >= 2 && ctx.buf[0] === 22 && ctx.buf[1] === 3) {
+  if (ctx.buf[0] === 22 && ctx.buf[1] === 3) {
     acceptEncryptedProbe(connections, ctx);
     return;
   }
   const raw = ctx.buf.toString("latin1");
+  if (raw === "\n\n") {
+    finishConnectBack(connections, ctx);
+    return;
+  }
   if (raw.startsWith("GNUTELLA CONNECT/0.6")) {
     connections.handleInbound06Probe(ctx, raw);
     return;
@@ -168,6 +172,27 @@ export function handleUndecidedProbe(
     return;
   }
   if (ctx.buf.length > 8192) throw new Error("unknown inbound protocol");
+}
+
+function finishConnectBack(
+  connections: PeerConnections,
+  ctx: ProbeCtx,
+): void {
+  const verified = connections.connectBack.inbound(
+    ctx.socket.remoteAddress,
+    true,
+  );
+  emitHandshakeDebug(
+    connections,
+    "inbound",
+    "tcp-connect-back",
+    handshakePeerLabel(ctx.socket),
+    verified
+      ? "public TCP verified"
+      : "ignored unmatched or non-public callback",
+  );
+  finishProbe(ctx);
+  ctx.socket.destroy();
 }
 
 /** Validate an inbound 0.6 request and send a response. */
@@ -278,6 +303,11 @@ export function finishInbound06Probe(
 
   const requestHeaders = ctx.requestHeaders || {};
   const serverHeaders = ctx.serverHeaders || {};
+  if (
+    (serverHeaders["x-ultrapeer"] === "True") !==
+    (connections.nodeMode() === "ultrapeer")
+  )
+    throw new Error("local role changed during handshake");
   const compressionEnabled = !!connections.config().enableCompression;
   const compressIn = compressionAccepted(compressionEnabled, headers);
   const compressOut = compressionAccepted(
@@ -655,6 +685,13 @@ function attachInbound06Peer(
   void connections
     .upgradeSocketToTls(socket, "server", rest)
     .then((tlsSocket) => {
+      if (
+        (serverHeaders["x-ultrapeer"] === "True") !==
+        (connections.nodeMode() === "ultrapeer")
+      ) {
+        tlsSocket.destroy();
+        return;
+      }
       emitHandshakeDebug(
         connections,
         "inbound",

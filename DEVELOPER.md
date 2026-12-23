@@ -209,7 +209,8 @@ Use this after your app adds or removes files from the shared downloads folder.
 
 These getters are the ones most apps care about:
 
-- `getStatus()`: summary counts
+- `getStatus()` returns summary counts
+- `getNetworkStatus()` reports the configured mode, active role, TCP reachability, advertised endpoint, uptime, peer counts and any reason preventing promotion
 - `getPeers()`: connected peers
 - `getKnownPeers()`: remembered peer addresses
 - `getShares()`: local shared files
@@ -236,7 +237,7 @@ If you want to change behavior at startup without editing the JSON file first, p
 ```ts
 const node = new GnutellaServent(configPath, doc, {
   runtimeConfig: {
-    ultrapeer: true,
+    mode: "ultra",
     gwebCaches: {
       entries: {
         "https://cache.example.com/gwc.php": {
@@ -249,7 +250,7 @@ const node = new GnutellaServent(configPath, doc, {
 });
 ```
 
-This is useful when you want one app-specific setup while still keeping the same saved config format. Constructor options and public API settings use camelCase; the JSON file uses the names documented in [CLI.md](CLI.md#configuration).
+Use `mode: "auto"` for automatic selection or `mode: "leaf"` for a fixed leaf. Read `node.config().nodeMode` for the active role (`"leaf"` or `"ultrapeer"`). Saving preserves the configured preference across role changes. Legacy `ultrapeer` and `nodeMode` overrides still select a fixed role when the patch omits `mode`. Constructor options and public API settings use camelCase; the JSON file uses the names documented in [CLI.md](CLI.md#configuration).
 
 `config()` returns a detached snapshot. Use `updateRuntimeConfig()` to change settings, and `save()` to persist supported configuration fields:
 

@@ -4,8 +4,10 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { TYPE } from "../../src/const";
 import { createCacheState } from "../../src/discovery/gwebcache/state";
 import type { GnutellaEvent } from "../../src/types";
+import { connectBackRequest } from "../../src/wire/connect_back";
 import { captureNetwork } from "./capture";
 
 const revision = "3ce50bf0dd25e88e0d470eda61a0283a23ed49c6";
@@ -136,6 +138,42 @@ async function connectClients(
     compression,
     "unexpected compression negotiation",
   );
+}
+
+async function checkConnectBack(
+  node: import("../helpers/servent").TestServent,
+  events: GnutellaEvent[],
+  build: string,
+  scenario: (name: string, check: () => Promise<void>) => Promise<void>,
+): Promise<void> {
+  // GTK requests direct TLS for its callback when built with GnuTLS.
+  if (tls || build.includes("gnutls=disabled")) {
+    await scenario("TCP Connect Back", async () => {
+      // The isolated network is intentionally private, so production
+      // polling will not select this peer. Request the wire exchange here.
+      const peer = node.connections.peers.values().next().value;
+      assert.ok(peer);
+      const start = events.length;
+      node.connections.sendToPeer(
+        peer,
+        TYPE.VENDOR,
+        Buffer.alloc(16),
+        1,
+        0,
+        connectBackRequest(node.config().listenPort),
+      );
+      await until("GTK TCP callback", () =>
+        events
+          .slice(start)
+          .some(
+            (event) =>
+              event.type === "HANDSHAKE_DEBUG" &&
+              event.phase === "tcp-connect-back",
+          ),
+      );
+      assert.equal(node.getNetworkStatus().reachability, "unknown");
+    });
+  }
 }
 
 async function run() {
@@ -325,6 +363,7 @@ async function run() {
       exists(path.join(gtkDir, "ipc/socket")),
     );
     await connectClients(node, anchor, shell);
+    await checkConnectBack(node, events, provenance.build, scenario);
     await Bun.sleep(1000);
     let browseId = "";
     await until("GTK shared catalog", async () => {

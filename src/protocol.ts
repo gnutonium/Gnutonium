@@ -16,6 +16,8 @@ export type {
   GnutellaEvent,
   GnutellaEventListener,
   GnutellaServentOptions,
+  Mode,
+  NetworkStatus,
   NodeStatus,
   PeerInfo,
   RuntimeConfig,

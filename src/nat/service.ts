@@ -37,7 +37,12 @@ export class NatService {
   private timer?: NodeJS.Timeout;
   private pending?: Promise<void>;
   private stopped = false;
-  private lastReport?: string;
+  private lastReport?: NatStatus;
+
+  /** Report mapping progress independently of public TCP evidence. */
+  status(): NatStatus["state"] | "pending" {
+    return this.lastReport?.state ?? "pending";
+  }
 
   constructor(private readonly deps: NatDependencies) {}
 
@@ -73,7 +78,7 @@ export class NatService {
         () => {
           void this.launch(config);
         },
-        this.lastReport?.startsWith("mapped:") ? 20 * 60_000 : 60_000,
+        this.status() === "mapped" ? 20 * 60_000 : 60_000,
       );
     });
     return this.pending;
@@ -169,9 +174,12 @@ export class NatService {
 
   private report(state: NatStatus["state"], message: string): void {
     if (this.stopped) return;
-    const key = `${state}:${message}`;
-    if (key === this.lastReport) return;
-    this.lastReport = key;
+    if (
+      this.lastReport?.state === state &&
+      this.lastReport.message === message
+    )
+      return;
+    this.lastReport = { state, message };
     this.deps.report({ state, message });
   }
 

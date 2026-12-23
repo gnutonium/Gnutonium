@@ -8,6 +8,7 @@ export type PersistedConfig = {
   blocked_ips?: unknown;
   gwebcaches?: unknown;
   gwebcache_urls?: unknown;
+  mode?: unknown;
   ultrapeer?: unknown;
   max_connections?: unknown;
   max_ultrapeer_connections?: unknown;

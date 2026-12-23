@@ -61,6 +61,7 @@ export function attachPeer(
   // A coalesced first descriptor can synchronously drop this peer.
   if (!connections.sessions.has(key)) return peer;
 
+  connections.connectBack.attached(peer);
   connections.deps.discovery.rememberPeerAddresses(peer);
   connections.deps.discovery.refreshGWebCacheReport();
   connections.deps.emit({
@@ -104,6 +105,7 @@ export function consumePeerBuffer(
         `invalid ${descriptorTypeName(hdr.payloadType)} payload`,
       );
     }
+    const direct = hdr.hops === 0 && hdr.ttl === 1;
     if (hdr.payloadType !== TYPE.QUERY) {
       hdr.ttl = Math.min(hdr.ttl, connections.config().maxTtl);
     }
@@ -118,6 +120,10 @@ export function consumePeerBuffer(
       hops: hdr.hops,
       payloadLength: payload.length,
     });
+    if (hdr.payloadType === TYPE.VENDOR) {
+      if (direct) connections.connectBack.receive(peer, payload);
+      continue;
+    }
     connections.deps.routing.descriptor(peer, hdr, payload);
   }
 }

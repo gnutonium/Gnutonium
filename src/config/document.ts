@@ -57,7 +57,7 @@ import {
   normalizeIpv4,
   unique,
 } from "../shared";
-import type { ConfigDoc, RuntimeConfig } from "../types";
+import type { ConfigDoc, Mode, RuntimeConfig } from "../types";
 import {
   loadCacheConfig,
   needsCacheMigration,
@@ -213,6 +213,35 @@ function derivedMaxConnections(config: ConnectionLimitConfig): number {
     : config.maxUltrapeerConnections;
 }
 
+function configuredMode(
+  config: Pick<PersistedConfig, "mode" | "ultrapeer">,
+): Mode {
+  const { mode, ultrapeer } = config;
+  if (mode === "auto" || mode === "leaf" || mode === "ultra") return mode;
+  if (mode !== undefined)
+    throw new Error('config.mode must be "auto", "leaf" or "ultra"');
+  return typeof ultrapeer === "boolean"
+    ? ultrapeer
+      ? "ultra"
+      : "leaf"
+    : "auto";
+}
+
+// Keep old library writes to doc.config.ultrapeer working without storing
+// a second, potentially conflicting role preference.
+function withLegacyRole(doc: ConfigDoc): ConfigDoc {
+  Object.defineProperty(doc.config, "ultrapeer", {
+    configurable: true,
+    get() {
+      return this.mode === "ultra";
+    },
+    set(value: boolean) {
+      this.mode = value ? "ultra" : "leaf";
+    },
+  });
+  return doc;
+}
+
 function defaultMaxUltrapeerConnections(ultrapeer: boolean): number {
   return ultrapeer
     ? MAX_ULTRAPEER_CONNECTIONS
@@ -271,10 +300,11 @@ export function runtimeConfigFor(
   );
   const monitorIgnoreEvents =
     normalizedMonitorIgnoreEvents(doc.config.monitorIgnoreEvents) || [];
-  const nodeMode = doc.config.ultrapeer === true ? "ultrapeer" : "leaf";
+  const mode = configuredMode(doc.config);
+  const nodeMode = mode === "ultra" ? "ultrapeer" : "leaf";
   const maxUltrapeerConnections =
     positiveIntegerOrUndefined(doc.config.maxUltrapeerConnections) ||
-    defaultMaxUltrapeerConnections(doc.config.ultrapeer);
+    defaultMaxUltrapeerConnections(mode === "ultra");
   const maxLeafConnections =
     positiveIntegerOrUndefined(doc.config.maxLeafConnections) ||
     MAX_LEAF_CONNECTIONS;
@@ -286,7 +316,11 @@ export function runtimeConfigFor(
     advertisedPort: normalizedPositivePort(doc.config.advertisedPort),
     blockedIps: normalizedBlockedIps(doc.config.blockedIps) || [],
     gwebCaches: runtimeCacheConfig(doc.config.gwebCaches),
-    ultrapeer: doc.config.ultrapeer === true,
+    mode,
+    useDefaultMeshLimit: !positiveIntegerOrUndefined(
+      doc.config.maxUltrapeerConnections,
+    ),
+    ultrapeer: mode === "ultra",
     monitorIgnoreEvents,
     nodeMode,
     dataDir,
@@ -338,17 +372,41 @@ export function applyRuntimeConfigPatch(
     ...config,
     ...patch,
   };
+  const limit = patch.maxUltrapeerConnections ?? patch.maxConnections;
+  if (limit != null) {
+    next.maxUltrapeerConnections = limit;
+    next.useDefaultMeshLimit = false;
+  }
   if (
-    patch.maxConnections != null &&
-    patch.maxUltrapeerConnections == null
+    patch.mode !== undefined ||
+    patch.nodeMode ||
+    patch.ultrapeer != null
   ) {
-    next.maxUltrapeerConnections = patch.maxConnections;
+    next.mode = configuredMode({
+      mode: patch.mode,
+      ultrapeer: patch.nodeMode
+        ? patch.nodeMode === "ultrapeer"
+        : patch.ultrapeer,
+    });
+    next.nodeMode = next.mode === "ultra" ? "ultrapeer" : "leaf";
   }
-  if (patch.nodeMode && patch.ultrapeer == null) {
-    next.ultrapeer = patch.nodeMode === "ultrapeer";
-  } else if (patch.ultrapeer != null && patch.nodeMode == null) {
-    next.nodeMode = patch.ultrapeer ? "ultrapeer" : "leaf";
-  }
+  return withActiveRole(next, next.nodeMode);
+}
+
+/** Change the negotiated role without changing the saved preference. */
+export function withActiveRole(
+  config: RuntimeConfig,
+  nodeMode: RuntimeConfig["nodeMode"],
+): RuntimeConfig {
+  const next = {
+    ...config,
+    nodeMode,
+    ultrapeer: nodeMode === "ultrapeer",
+  };
+  if (next.useDefaultMeshLimit)
+    next.maxUltrapeerConnections = defaultMaxUltrapeerConnections(
+      next.ultrapeer,
+    );
   next.maxConnections = derivedMaxConnections(next);
   return next;
 }
@@ -366,8 +424,10 @@ export function configDocForRuntime(
       ? [...config.blockedIps]
       : undefined,
     gwebCaches: structuredClone(config.gwebCaches),
-    ultrapeer: config.ultrapeer,
-    maxUltrapeerConnections: config.maxUltrapeerConnections,
+    mode: config.mode,
+    maxUltrapeerConnections: config.useDefaultMeshLimit
+      ? undefined
+      : config.maxUltrapeerConnections,
     maxLeafConnections: config.maxLeafConnections,
     maxTtl: config.maxTtl,
     enableTls: config.enableTls,
@@ -442,14 +502,13 @@ function normalizedServentIdHex(value: unknown): string | undefined {
 export function defaultDoc(configPath: string): ConfigDoc {
   const base = path.dirname(path.resolve(configPath));
   const serventIdHex = randomDocServentId();
-  return {
+  return withLegacyRole({
     config: {
       listenHost: DEFAULT_LISTEN_HOST,
       gwebCaches: createCacheState(),
       listenPort: defaultListenPortForServentId(serventIdHex),
       blockedIps: [],
-      ultrapeer: false,
-      maxUltrapeerConnections: defaultMaxUltrapeerConnections(false),
+      mode: "auto",
       maxLeafConnections: MAX_LEAF_CONNECTIONS,
       maxTtl: MAX_TTL,
       dataDir: base,
@@ -469,7 +528,7 @@ export function defaultDoc(configPath: string): ConfigDoc {
       serventIdHex,
       peers: {},
     },
-  };
+  });
 }
 
 async function ensureDocRuntimeDirs(
@@ -589,7 +648,6 @@ function applyOptionalLoadedConfig(
   if (typeof config.enable_tls === "boolean")
     doc.config.enableTls = config.enable_tls;
   applyLoadedDownloadConfig(doc, config);
-  doc.config.ultrapeer = config.ultrapeer === true;
   applyLoadedPeerLimits(doc, config);
   applyLoadedMonitorConfig(doc, config);
 }
@@ -601,6 +659,7 @@ function buildLoadedDoc(
   const defaults = defaultDoc(configPath);
   const config = parsed.config || {};
   const state = parsed.state || {};
+  const mode = configuredMode(config);
   const serventIdHex =
     normalizedServentIdHex(state.servent_id_hex) ||
     defaults.state.serventIdHex;
@@ -614,10 +673,11 @@ function buildLoadedDoc(
         positiveIntegerOrUndefined(config.listen_port) ||
         defaultListenPortForServentId(serventIdHex),
       blockedIps: [],
-      ultrapeer: config.ultrapeer === true,
-      maxUltrapeerConnections: defaultMaxUltrapeerConnections(
-        config.ultrapeer === true,
-      ),
+      mode,
+      maxUltrapeerConnections:
+        mode === "auto"
+          ? undefined
+          : defaultMaxUltrapeerConnections(mode === "ultra"),
       maxLeafConnections: defaults.config.maxLeafConnections,
       maxTtl: defaults.config.maxTtl,
       dataDir: resolveDataDir(configPath, config),
@@ -633,7 +693,7 @@ function buildLoadedDoc(
     doc.state.peers,
     doc.config.blockedIps || [],
   );
-  return doc;
+  return withLegacyRole(doc);
 }
 
 async function createDefaultDocOnDisk(

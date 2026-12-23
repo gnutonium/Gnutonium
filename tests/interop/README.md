@@ -45,6 +45,11 @@ captures, scenario outcomes, and executable identity are saved in each
 artifact folder. `GNUTONIUM_SOURCE_ROOT` may select another checkout with
 the same internal test seams.
 
+When Gnutonium accepts TLS or GTK was built without GnuTLS, the suite also
+requests a TCP Connect Back from GTK and checks that the private callback
+leaves public reachability unknown. GTK uses direct TLS for callbacks when
+GnuTLS is enabled.
+
 The suite checks connected-peer browse, managed direct download, range
 resume, push download, text and SHA1-constrained search (with filename routing keywords), GTK-originated search, GTK's
 own diagnostic confirming retained GUI results, and direct/push upload to

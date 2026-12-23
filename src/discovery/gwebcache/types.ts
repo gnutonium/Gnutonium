@@ -172,19 +172,26 @@ export type ReportSelfResult = {
   errors: BootstrapResult["errors"];
 };
 
-// Verified with nonempty Gnutella peer queries on 2026-09-27.
 export const KNOWN_CACHES = [
+  "http://bj.ddns.net/beacon/gwc.php",
+  "http://bj.ddns.net/cachechu/",
+  "http://bj.ddns.net/perlcache/perlgcache.cgi",
+  "http://bj.ddns.net/skulls/skulls.php",
+  "http://cache.jayl.de/g2/gwc.php",
   "http://cache.jayl.de/g2/gwc.php/",
   "http://gweb.4octets.co.uk/skulls.php",
   "http://gweb3.4octets.co.uk/gwc.php",
+  "http://gweb4.4octets.co.uk/",
   "http://gweb4.4octets.co.uk/gwc.php",
   "http://midian.jayl.de/g2/bazooka.php",
   "http://midian.jayl.de/g2/gwc.php",
+  "http://p2p.findclan.net/skulls.php",
   "http://paper.gwc.dyslexicfish.net:3709/",
   "http://rock.gwc.dyslexicfish.net:3709/",
   "http://scissors.gwc.dyslexicfish.net:3709/",
   "http://skulls.gwc.dyslexicfish.net/skulls.php",
+  "https://cache.999333777.xyz/",
+  "https://gwc-edge.net/",
   "https://www.paper.gwc.dyslexicfish.net/",
-  "https://www.rock.gwc.dyslexicfish.net/",
   "https://www.scissors.gwc.dyslexicfish.net/",
 ] as const;

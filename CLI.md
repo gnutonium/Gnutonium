@@ -95,7 +95,7 @@ Most people won't need to change much beyond the data directory and networking s
 | `config.advertised_port`              | Public TCP port other peers should use to reach you.                                                                                                     |
 | `config.blocked_ips`                  | IPv4 addresses Gnutonium should refuse, forget, and stop dialing.                                                                                        |
 | `config.gwebcaches`               | Cache objects keyed by URL, including configured and discovered caches. Missing or empty collections are populated with bundled defaults.                                                       |
-| `config.ultrapeer`                    | Set to `true` to run as an ultrapeer. Leave it `false` for a normal lightweight client.                                                                  |
+| `config.mode`                         | Use `"auto"` (default), `"leaf"` to always run as a leaf, or `"ultra"` to always run as an ultrapeer. |
 | `config.max_ultrapeer_connections`    | Maximum number of connections to ultrapeers. Defaults to `3` in leaf mode or `40` in ultrapeer mode.                                                       |
 | `config.max_leaf_connections`         | Maximum number of leaf connections in ultrapeer mode. Defaults to `100`.                                                                                  |
 | `config.max_ttl`                      | Maximum descriptor TTL Gnutonium will advertise or relay. Defaults to `4`.                                                                               |
@@ -110,6 +110,16 @@ Most people won't need to change much beyond the data directory and networking s
 | `config.verify_downloads`             | Verifies completed files against their SHA1 URN when one is available. Defaults to `true`.                                                               |
 
 Explicit connection limits are preserved, including limits saved by older versions. Remove `max_ultrapeer_connections` to use the default for the selected mode, or set it explicitly when switching modes. Compression is enabled by default. Adjust the limits to fit your available bandwidth and CPU capacity.
+
+### Automatic mode
+
+New configurations use `"mode": "auto"`. Each session starts as a leaf. After 15 minutes, Gnutonium can become an ultrapeer and relay traffic for other users. It needs a public IPv4 address, verified inbound TCP, two distinct public ultrapeers connected for at least a minute, room for two ultrapeers and a leaf, and at least 64 MiB of available memory. Choose `"leaf"` to avoid relaying traffic.
+
+A successful inbound peer handshake from the public Internet verifies TCP. Gnutonium can also ask a connected peer that supports TCP Connect Back to open a new connection to the advertised port. A matching reply must arrive within 30 seconds. A router mapping or a LAN connection alone cannot verify public access. The interactive `status` command and `--exec 'status'` show the current decision. An `unknown` result can mean no compatible peer has answered yet.
+
+Gnutonium rechecks after 10 minutes. Three missed attempts, an hour without new evidence, an endpoint change, insufficient slots or a minute of low memory return an automatic ultrapeer to leaf mode. It waits 30 minutes before promoting again. Changing roles briefly reconnects peers to negotiate the new role. The listener and file transfers stay open.
+
+Existing configurations with `ultrapeer: true` or `ultrapeer: false` keep their fixed roles as `"ultra"` or `"leaf"` on save. An explicit `mode` takes precedence. To opt in, set `"mode": "auto"` and remove `max_ultrapeer_connections` if you want the limit to follow the active role.
 
 ### Remembered State
 
@@ -150,7 +160,7 @@ When a download has a SHA1 URN, Gnutonium verifies the completed file before mov
 | Command                                  | What it does                                                                                                   |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `help`                                   | Shows the available commands.                                                                                  |
-| `status`                                 | Shows a quick summary of peers, shared files, search results, and known peers.                                 |
+| `status`                                 | Shows counts, configured mode, active role, TCP reachability, advertised address, uptime and role decision. |
 | `monitor [on\|off\|all\|downloads]`      | Controls live logging.                                                                                         |
 | `clear [searches\|downloads] [selector]` | Bare `clear` clears searches. Handles, ranges, and statuses select searches or downloads; see selectors below. |
 | `save`                                   | Writes the current configuration and remembered state to disk.                                                 |

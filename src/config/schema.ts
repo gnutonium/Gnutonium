@@ -15,8 +15,11 @@ export function persistedConfigForRuntime(
     listen_ip: runtime.listenHost,
     listen_port: runtime.listenPort,
     gwebcaches: readCacheState(runtime.gwebCaches.entries).entries,
-    ultrapeer: runtime.ultrapeer,
-    max_ultrapeer_connections: runtime.maxUltrapeerConnections,
+    mode: runtime.mode,
+    max_ultrapeer_connections:
+      runtime.useDefaultMeshLimit && runtime.mode === "auto"
+        ? undefined
+        : runtime.maxUltrapeerConnections,
     max_leaf_connections: runtime.maxLeafConnections,
     max_ttl: runtime.maxTtl,
     enable_tls: runtime.enableTls,

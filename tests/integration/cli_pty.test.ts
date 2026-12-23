@@ -85,6 +85,9 @@ ptyTest(
           await client.send("\t");
           await client.send("\r");
           await client.wait("peers=0");
+          await client.wait(
+            "mode=ultra role=ultrapeer reachability=unknown",
+          );
           await client.send("do");
           await client.send("\t");
           await client.send("\t");
