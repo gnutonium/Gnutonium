@@ -8,7 +8,6 @@ Gnutonium is a terminal client for the [Gnutella](https://rickcarlino.com/notes/
 
 [![Gnutonium showing download progress, speed and time remaining](status-screenshot.png)](CLI.md#status-panel)
 
-
 ## LOOKING FOR THE DESKTOP VERSION? 👀
 
 This repository is for the CLI version of the app and the shared library.
@@ -20,7 +19,6 @@ If you are looking for the Desktop version, please see [Gnutonium Desktop](https
     <img alt="Gnutonium Desktop Screenshot" src="./desktop.png" />
   </a>
 </center>
-
 
 ## Search and download
 
@@ -46,4 +44,4 @@ Type `download 2` for the desktop installer or `download 1,2` for both. Use `dow
 
 **Gnutonium shares the contents of `downloads/` by default, including finished downloads.** To share your own files, copy them into that folder and type `rescan`. Move files out and run `rescan` again to stop sharing them.
 
-[Quickstart](QUICKSTART.md) · [Download monitor](CLI.md#status-panel) · [Command guide](CLI.md) · [TypeScript library](DEVELOPER.md) · [GPL v3](LICENSE)
+[Quickstart](QUICKSTART.md) · [Download monitor](CLI.md#status-panel) · [Command guide](CLI.md) · [TypeScript library](DEVELOPER.md) · [Query middleware](DEVELOPER.md#moderate-queries-and-search-results) · [GPL v3](LICENSE)

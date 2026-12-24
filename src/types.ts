@@ -6,6 +6,11 @@ import type {
   ReportSelfOptions,
   ReportSelfResult,
 } from "./discovery/gwebcache/types";
+import type {
+  MiddlewareEvent,
+  MiddlewareOptions,
+  QueryModerationOptions,
+} from "./middleware/types";
 import type { discoverGateways } from "./nat/gateway";
 import type { NatStatus } from "./nat/service";
 import type { RemoteQrpState as StandaloneRemoteQrpState } from "./routing/qrp";
@@ -303,6 +308,8 @@ export type NodeStatus = {
 };
 
 export type GnutellaEvent =
+  | MiddlewareEvent
+  | (EventBase<"LISTENER_ERROR"> & { eventType: string; message: string })
   | (EventBase<"NAT_STATUS"> & NatStatus)
   | (EventBase<"STARTED"> & {
       listenHost: string;
@@ -373,6 +380,13 @@ export type GnutellaEvent =
       hops: number;
       search: string;
       urns: string[];
+    })
+  | (EventBase<"QUERY_HIT_RECEIVED"> & {
+      descriptorIdHex: string;
+      viaPeerKey: string;
+      destination: "local" | "forward" | "browse";
+      serventIdHex: string;
+      hits: number;
     })
   | (EventBase<"QUERY_RESULT"> & {
       hit: SearchHit;
@@ -497,6 +511,11 @@ export type GnutellaServentCollaboratorOverrides = {
 
 export type GnutellaServentOptions = {
   onEvent?: GnutellaEventListener;
+  middleware?: MiddlewareOptions;
+  /** Override middleware limits for incoming queries. */
+  queryModeration?: QueryModerationOptions;
+  /** Timeout for all download.complete handlers combined. Defaults to 60000 ms. */
+  downloadReviewTimeoutMs?: number;
   runtimeConfig?: Partial<RuntimeConfig>;
   collaborators?: GnutellaServentCollaboratorOverrides;
 };

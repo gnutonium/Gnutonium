@@ -524,6 +524,14 @@ export function encodeQueryHit(
 
 /** Decode result files, metadata, and servent identity. */
 export function parseQueryHit(payload: Buffer): QueryHitDescriptor {
+  return decodeQueryHit(payload);
+}
+
+/** Retain boundaries only when relaying a subset of the original records. */
+export function decodeQueryHit(
+  payload: Buffer,
+  boundaries?: number[],
+): QueryHitDescriptor {
   if (payload.length < 27)
     throw new Error(`invalid query hit length ${payload.length}`);
   const hits = payload[0];
@@ -531,10 +539,12 @@ export function parseQueryHit(payload: Buffer): QueryHitDescriptor {
   const ip = bytesToIpBE(payload.subarray(3, 7));
   const speedKBps = payload.readUInt32LE(7);
   let off = 11;
+  boundaries?.push(off);
   const results: QueryHitDescriptor["results"] = [];
   for (let i = 0; i < hits; i++) {
     const parsed = parseQueryHitResultAt(payload, off);
     off = parsed.nextOffset;
+    boundaries?.push(off);
     results.push(parsed.result);
   }
   const serventId = payload.subarray(payload.length - 16);
@@ -549,6 +559,29 @@ export function parseQueryHit(payload: Buffer): QueryHitDescriptor {
     serventId,
     serventIdHex: serventId.toString("hex"),
   };
+}
+
+/** Keep the original record bytes, descriptor trailer and sender identity. */
+export function selectQueryHitRecords(
+  payload: Buffer,
+  boundaries: number[],
+  keep: boolean[],
+): Buffer | undefined {
+  const records: Buffer[] = [];
+  for (const [i, allowed] of keep.entries()) {
+    if (allowed)
+      records.push(payload.subarray(boundaries[i], boundaries[i + 1]));
+  }
+  if (records.length === keep.length) return payload;
+  if (!records.length) return undefined;
+  const trailer = boundaries[keep.length];
+  if (trailer > payload.length - 16) return undefined;
+  return Buffer.concat([
+    Buffer.from([records.length]),
+    payload.subarray(1, boundaries[0]),
+    ...records,
+    payload.subarray(trailer),
+  ]);
 }
 
 /** Encode a push callback request for a shared file. */

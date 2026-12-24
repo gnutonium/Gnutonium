@@ -1,3 +1,4 @@
+import type { Pipeline } from "../middleware/pipeline";
 import type { TransferOptions } from "../transfers/types";
 import type {
   GnutellaEventListener,
@@ -20,6 +21,8 @@ export type DownloadTransfers = {
 };
 
 export type DownloadDependencies = {
+  pipeline?: Pipeline;
+  reviewTimeoutMs?: number;
   config: () => Pick<
     RuntimeConfig,
     | "dataDir"

@@ -204,6 +204,13 @@ function normalizedJobSources(
   return sources;
 }
 
+function readReview(value: unknown): DownloadJob["pendingReview"] {
+  const review = asRecord(value);
+  const sourceId = nonEmptyString(review?.sourceId);
+  if (sourceId && (review?.mode === "direct" || review?.mode === "push"))
+    return { sourceId, mode: review.mode };
+}
+
 function applyOptionalJobFields(
   job: DownloadJob,
   input: Record<string, unknown>,
@@ -212,6 +219,8 @@ function applyOptionalJobFields(
   const completedAt = nonEmptyString(input.completedAt);
   const error = nonEmptyString(input.error);
   const activeSourceId = nonEmptyString(input.activeSourceId);
+  const review = readReview(input.pendingReview);
+  if (review) job.pendingReview = review;
   if (sha1Urn) job.sha1Urn = sha1Urn;
   if (completedAt) job.completedAt = completedAt;
   if (error) job.error = error;

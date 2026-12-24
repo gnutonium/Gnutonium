@@ -8,6 +8,7 @@ import {
 } from "../../../src/config/document";
 import type { DownloadTransfers } from "../../../src/downloads/dependencies";
 import { DownloadManager } from "../../../src/downloads/manager";
+import { Pipeline } from "../../../src/middleware/pipeline";
 import { DownloadTimeoutError } from "../../../src/transfers/errors";
 import type { TransferOptions } from "../../../src/transfers/types";
 import type {
@@ -51,6 +52,7 @@ function makeManager(
   configPath: string,
   options: {
     runtimeConfig?: Partial<RuntimeConfig>;
+    reviewTimeoutMs?: number;
     collaborators?: { clock: { now: () => number } };
   } = {},
 ) {
@@ -69,14 +71,18 @@ function makeManager(
       throw new Error("unexpected push transfer");
     },
   };
+  const emit: GnutellaEventListener = (event) => {
+    for (const listener of listeners) listener(event);
+  };
+  const pipeline = new Pipeline(emit);
   const manager = new DownloadManager({
+    pipeline,
+    reviewTimeoutMs: options.reviewTimeoutMs,
     config: () => config,
     now: options.collaborators?.clock.now ?? Date.now,
     schedule: (delay, callback) => setTimeout(callback, delay),
     cancel: clearTimeout,
-    emit: (event) => {
-      for (const listener of listeners) listener(event);
-    },
+    emit,
     onError: (error) => {
       throw error;
     },
@@ -84,6 +90,7 @@ function makeManager(
   });
   return {
     manager,
+    pipeline,
     transfers,
     results: [] as SearchHit[],
     subscribe: (listener: GnutellaEventListener) =>
@@ -472,5 +479,80 @@ test("an explicit path cannot turn a finished file or another job into a removab
       "another download",
     );
     expect(node.manager.getJobs()).toHaveLength(1);
+  });
+});
+
+test.each(["throw", "timeout", "replace", "cancel"])(
+  "download review holds the staged file on %s",
+  async (scenario) => {
+    await withTempDir(async (dir) => {
+      const node = makeManager(dir + "/config.json", {
+        reviewTimeoutMs: scenario === "timeout" ? 25 : 5000,
+      });
+      node.transfers.direct = async (_hit, file) => {
+        await fs.writeFile(file, "hello");
+      };
+      let signal: AbortSignal | undefined;
+      let finish!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      node.pipeline.use("download.complete", async (ctx, next) => {
+        signal = ctx.signal;
+        if (scenario === "throw") throw Error("Scanner unavailable");
+        if (scenario === "replace") {
+          await fs.writeFile(ctx.incompletePath, "changed");
+          return next();
+        }
+        await wait;
+        return next();
+      });
+      const events: string[] = [];
+      node.subscribe((event) => events.push(event.type));
+      const job = await node.manager.queue(hit());
+      try {
+        await node.manager.start();
+        await waitFor(() => !!signal);
+        if (scenario === "cancel") await node.manager.pause(job.id);
+        else await waitFor(() => events.includes("DOWNLOAD_HELD"));
+        finish();
+        await Bun.sleep(5);
+        if (scenario === "timeout" || scenario === "cancel")
+          expect(signal?.aborted).toBe(true);
+        expect(node.manager.getJobs()[0]?.status).toBe("paused");
+        expect(events).not.toContain("DOWNLOAD_SUCCEEDED");
+        expect(await fs.exists(job.destPath)).toBe(false);
+        expect(node.manager.getHistory()).toEqual([]);
+      } finally {
+        finish();
+        await node.manager.stop();
+      }
+    });
+  },
+);
+
+test("review requires a staging file outside the shared folder", async () => {
+  await withTempDir(async (dir) => {
+    const node = makeManager(dir + "/config.json", {
+      runtimeConfig: {
+        downloadsDir: dir + "/shared",
+        incompleteDownloadsDir: dir + "/shared/staging",
+      },
+    });
+    node.pipeline.use("download.complete", (_ctx, next) => next());
+    const partial = dir + "/partial";
+    await fs.writeFile(partial, "he");
+    await expect(node.manager.queue(hit(), partial)).rejects.toThrow(
+      "new destination",
+    );
+    const job = await node.manager.queue(hit());
+    try {
+      await node.manager.start();
+      await waitFor(() => node.manager.getJobs()[0]?.status === "paused");
+      expect(await fs.exists(job.incompletePath)).toBe(false);
+      expect(await fs.readFile(partial, "utf8")).toBe("he");
+    } finally {
+      await node.manager.stop();
+    }
   });
 });
