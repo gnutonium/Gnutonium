@@ -8,9 +8,23 @@ Gnutonium is a terminal client for the [Gnutella](https://rickcarlino.com/notes/
 
 [![Gnutonium showing download progress, speed and time remaining](status-screenshot.png)](CLI.md#status-panel)
 
+
+## LOOKING FOR THE DESKTOP VERSION? 👀
+
+This repository is for the CLI version of the app and the shared library.
+
+If you are looking for the Desktop version, please see [Gnutonium Desktop](https://github.com/gnutonium/Gnutonium-Desktop)
+
+<center>
+  <a href="https://github.com/gnutonium/Gnutonium-Desktop">
+    <img alt="Gnutonium Desktop Screenshot" src="./desktop.png" />
+  </a>
+</center>
+
+
 ## Search and download
 
-Gnutonium connects automatically. Once you're connected, type `search` followed by a few words from the filename. Give the network a few seconds to respond, then type `results`.
+Once you're connected, type `search` followed by a few words from the filename. Give the network a few seconds to respond, then type `results`.
 
 For example, a community Linux project might share its server and desktop installers on Gnutella.
 
