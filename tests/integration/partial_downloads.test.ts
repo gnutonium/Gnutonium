@@ -317,3 +317,67 @@ describe("partial download interoperability", () => {
     );
   });
 });
+
+test("download policy survives restart and rechecks verified bytes without a second transfer", async () => {
+  await withPartialServer(
+    "keep-alive",
+    async ({ node, hit, requests }) => {
+      seedSearch(node, [hit]);
+      const seen: string[] = [];
+      node.use(
+        "download.complete",
+        async (ctx) => {
+          seen.push(await fs.readFile(ctx.incompletePath, "utf8"));
+          return ctx.drop("Awaiting review");
+        },
+        { id: "scanner" },
+      );
+      const held = new Promise<string>((resolve) =>
+        node.on("DOWNLOAD_HELD", (e) => resolve(e.middlewareId)),
+      );
+      const job = await node.downloadResult(1);
+      await node.downloadManager.start();
+      expect(await held).toBe("scanner");
+      expect(seen).toEqual([CONTENT.toString()]);
+      expect(node.getDownloadJobs()[0]).toMatchObject({
+        status: "paused",
+        error: "Awaiting review",
+      });
+      expect(await fs.exists(job.destPath)).toBe(false);
+      await node.refreshShares();
+      expect(node.getShares()).toEqual([]);
+      await node.downloadManager.stop();
+      const count = requests.length;
+      const config = node.config();
+      const restarted = makeNode(
+        path.join(config.dataDir, "config.json"),
+        { runtimeConfig: config },
+      );
+      try {
+        await restarted.downloadManager.start();
+        const stillHeld = new Promise<string>((resolve) =>
+          restarted.on("DOWNLOAD_HELD", (e) => resolve(e.reason)),
+        );
+        await restarted.resumeDownload(job.id);
+        expect(await stillHeld).toContain(
+          "Waiting for a download review handler",
+        );
+        restarted.use("download.complete", async (ctx, next) => {
+          seen.push(await fs.readFile(ctx.incompletePath, "utf8"));
+          next();
+        });
+        const done = new Promise<string>((resolve) =>
+          restarted.on("DOWNLOAD_SUCCEEDED", (e) => resolve(e.destPath)),
+        );
+        await restarted.resumeDownload(job.id);
+        expect(await done).toBe(job.destPath);
+        expect(seen).toEqual([CONTENT.toString(), CONTENT.toString()]);
+        expect(requests).toHaveLength(count);
+        expect(await fs.readFile(job.destPath)).toEqual(CONTENT);
+        expect(await fs.exists(job.incompletePath)).toBe(false);
+      } finally {
+        await restarted.downloadManager.stop();
+      }
+    },
+  );
+});

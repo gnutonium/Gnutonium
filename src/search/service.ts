@@ -1,3 +1,4 @@
+import type { Pipeline } from "../middleware/pipeline";
 import { errMsg } from "../shared";
 import type { GnutellaEventListener, SearchHit } from "../types";
 import { randomId16 } from "../wire/ids";
@@ -5,9 +6,15 @@ import { SearchResults } from "./results";
 import type { SearchSession } from "./types";
 
 type SearchDependencies = {
+  pipeline?: Pipeline;
   emit: GnutellaEventListener;
   now: () => number;
-  sendQuery: (id: Buffer, search: string, ttl?: number) => boolean;
+  sendQuery: (
+    id: Buffer,
+    search: string,
+    ttl: number | undefined,
+    active: () => boolean,
+  ) => boolean | Promise<boolean>;
   browse: (target: string, id: Buffer) => Promise<number>;
   releaseQuery: (id: string) => void;
 };
@@ -43,26 +50,64 @@ export class SearchService {
       results: new SearchResults(
         this.deps.emit,
         () => this.nextResultNo++,
+        (hit) =>
+          this.deps.pipeline?.allow("search.result", {
+            descriptorIdHex: hit.queryIdHex,
+            hit,
+            kind,
+          }) ?? true,
+        () => this.sessions.has(state.summary.id),
       ),
     };
     this.sessions.set(state.summary.id, state);
     return state;
   }
 
+  private send(state: SessionState, ttl?: number) {
+    const { id, search } = state.summary;
+    return this.deps.sendQuery(Buffer.from(id, "hex"), search, ttl, () =>
+      this.sessions.has(id),
+    );
+  }
+
+  private finishQuery(state: SessionState, sent: boolean) {
+    const { id } = state.summary;
+    if (!sent) {
+      if (this.sessions.has(id)) this.clear(id);
+      return undefined;
+    }
+    if (!this.sessions.has(id))
+      throw new Error("search cleared during query");
+    return this.describe(state);
+  }
+
   /** Register before transmitting so even immediate replies have an owner. */
   query(search: string, ttl?: number): SearchSession | undefined {
     const state = this.create("query", search);
-    const id = state.summary.id;
     try {
-      if (!this.deps.sendQuery(Buffer.from(id, "hex"), search, ttl)) {
-        this.clear(id);
-        return undefined;
+      const sent = this.send(state, ttl);
+      if (sent instanceof Promise) {
+        void sent.catch(() => {});
+        throw new Error(
+          "Async query.outgoing middleware requires sendQueryAsync()",
+        );
       }
-      if (!this.sessions.has(id))
-        throw new Error("search cleared during query");
-      return this.describe(state);
+      return this.finishQuery(state, sent);
     } catch (error) {
-      if (this.sessions.has(id)) this.clear(id);
+      this.finishQuery(state, false);
+      throw error;
+    }
+  }
+
+  async queryAsync(
+    search: string,
+    ttl?: number,
+  ): Promise<SearchSession | undefined> {
+    const state = this.create("query", search);
+    try {
+      return this.finishQuery(state, await this.send(state, ttl));
+    } catch (error) {
+      this.finishQuery(state, false);
       throw error;
     }
   }
@@ -84,17 +129,12 @@ export class SearchService {
   }
 
   /** Ignore unknown or cleared searches, including late network replies. */
-  ingest(...args: Parameters<SearchResults["ingest"]>): void {
+  ingest(
+    ...args: Parameters<SearchResults["ingest"]>
+  ): void | Promise<void> {
     const state = this.sessions.get(args[0].queryIdHex);
     if (state?.summary.status !== "active") return;
-    for (const result of args[1].results) {
-      if (!this.sessions.has(args[0].queryIdHex)) break;
-      state.results.ingest(
-        args[0],
-        { ...args[1], results: [result] },
-        args[2],
-      );
-    }
+    return state.results.ingest(...args);
   }
 
   private describe(state: SessionState): SearchSession {
@@ -135,6 +175,7 @@ export class SearchService {
     for (const searchId of ids) {
       this.sessions.delete(searchId);
       this.deps.releaseQuery(searchId);
+      this.deps.pipeline?.pending.cancelSearch(searchId);
     }
   }
 

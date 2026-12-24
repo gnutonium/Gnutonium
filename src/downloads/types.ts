@@ -53,6 +53,7 @@ export type DownloadJob = {
   completedAt?: string;
   error?: string;
   activeSourceId?: string;
+  pendingReview?: { sourceId: string; mode: DownloadTransferMode };
   sources: DownloadSource[];
 };
 

@@ -3,12 +3,15 @@ import type { PeerConnection as Peer } from "../connections/types";
 import { LOCAL_ROUTE, TYPE } from "../const";
 import { isAllowedPeerReferral } from "../discovery/addresses";
 import type { LocalAddress } from "../discovery/local_address";
+import type { Pipeline } from "../middleware/pipeline";
 import type { SearchService } from "../search/service";
+import { ts } from "../shared";
 import type { ShareLibrary } from "../shares/library";
 import type {
   GnutellaEvent,
   OwnerArguments,
   PeerAddr,
+  QueryHitDescriptor,
   RemoteQrpState,
   Route,
   RuntimeConfig,
@@ -29,6 +32,7 @@ import * as query from "./queries";
 import * as state from "./state";
 
 type RouterDependencies = {
+  pipeline?: Pipeline;
   config: () => RuntimeConfig;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
@@ -114,8 +118,40 @@ export class MessageRouter {
     return origin.sendQuery(this, ...args);
   }
 
+  /** Reject the whole packet before it can change push routes or reach a peer. */
+  allowHit(
+    peer: Peer,
+    header: Pick<DescriptorHeader, "descriptorIdHex" | "ttl" | "hops">,
+    packet: QueryHitDescriptor,
+    destination: "browse" | "local" | "forward",
+  ): boolean | Promise<boolean> {
+    this.deps.emit({
+      type: "QUERY_HIT_RECEIVED",
+      at: ts(),
+      viaPeerKey: peer.key,
+      descriptorIdHex: header.descriptorIdHex,
+      destination,
+      serventIdHex: packet.serventIdHex,
+      hits: packet.results.length,
+    });
+    const pipeline = this.deps.pipeline;
+    if (!pipeline?.has("queryHit.incoming")) return true;
+    const { serventId, qhdPrivateArea, results, ...info } = packet;
+    return pipeline.allow("queryHit.incoming", {
+      descriptorIdHex: header.descriptorIdHex,
+      peer: this.deps.transport.peerInfo(peer),
+      ttl: header.ttl,
+      hops: header.hops,
+      destination,
+      packet: {
+        ...info,
+        results: results.map(({ rawExtension, ...item }) => item),
+      },
+    });
+  }
+
   /** Record browsed hits and their push route; return the count. */
-  ingestBrowse(
+  async ingestBrowse(
     peer: Peer,
     header: Pick<
       DescriptorHeader,
@@ -123,7 +159,7 @@ export class MessageRouter {
     >,
     payload: Buffer,
     target: PeerAddr,
-  ): number {
+  ): Promise<number> {
     const packet = parseQueryHit(payload);
     // A browsed host behind NAT may report its internal address. The
     // endpoint that served this listing is already known to be reachable.
@@ -131,11 +167,12 @@ export class MessageRouter {
       packet.ip = target.host;
       packet.port = target.port;
     }
+    if (!(await this.allowHit(peer, header, packet, "browse"))) return 0;
     this.pushRoutes.set(packet.serventIdHex, {
       peerKey: peer.key,
       ts: this.now(),
     });
-    this.deps.search.ingest(
+    await this.deps.search.ingest(
       {
         queryIdHex: header.descriptorIdHex,
         queryHops: header.hops,
@@ -186,6 +223,7 @@ export class MessageRouter {
 
   /** Discard peer routing state and refresh aggregate QRP. */
   dropPeer(peer: Peer): void {
+    this.deps.pipeline?.pending.cancelPeer(peer.key);
     this.qrpPublisher.drop(peer);
     const hadLeafQrp =
       peer.role === "leaf" && !!this.peerRouting.get(peer.key)?.qrp.table;
@@ -207,6 +245,7 @@ export class MessageRouter {
 
   /** Clear peer routing state and all routing caches. */
   dispose(): void {
+    this.deps.pipeline?.pending.stop();
     this.qrpPublisher.dispose();
     this.peerRouting.clear();
     this.seen.clear();

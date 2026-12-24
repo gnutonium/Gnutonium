@@ -21,6 +21,7 @@ import {
 import { readZipMemberNames } from "./zip_index";
 
 type ShareLibraryDependencies = {
+  include?: (file: ShareCatalogFile) => boolean | Promise<boolean>;
   paths: () => { dataDir: string; downloadsDir: string };
   onCatalog: (sources: Pick<ShareFile, "keywords">[]) => void;
   onRefresh: (count: number, totalKBytes: number) => void;
@@ -229,25 +230,33 @@ export class ShareLibrary {
     }
   }
 
+  private async scanFile(abs: string, downloadsDir: string) {
+    const st = await this.io
+      .stat(abs)
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      });
+    if (!st?.isFile()) return;
+    const rel = path.relative(downloadsDir, abs).replace(/\\/g, "/");
+    const file = {
+      rel,
+      abs,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+    };
+    if (this.deps.include && !(await this.deps.include(file))) return;
+    return file;
+  }
+
   private async scanShares(downloadsDir: string, generation: number) {
     const files: ShareCatalogFile[] = [];
     const zipMembersByPath = new Map<string, ShareSearchName[]>();
     for await (const abs of this.io.walk(downloadsDir)) {
       if (this.staleShareHashPass(generation)) break;
-      const st = await this.io
-        .stat(abs)
-        .catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-          return undefined;
-        });
-      if (!st?.isFile()) continue;
-      const rel = path.relative(downloadsDir, abs).replace(/\\/g, "/");
-      const file = {
-        rel,
-        abs,
-        size: st.size,
-        mtimeMs: st.mtimeMs,
-      };
+      const file = await this.scanFile(abs, downloadsDir);
+      if (!file) continue;
+      if (this.staleShareHashPass(generation)) break;
       files.push(file);
       if (path.extname(abs).toLowerCase() === ".zip") {
         const names = await readZipMemberNames(file, downloadsDir);

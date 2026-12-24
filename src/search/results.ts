@@ -16,12 +16,44 @@ type ResultOrigin = {
 const MAX_RESULTS = 1000;
 const MAX_RESULT_TEXT_BYTES = 8 * 1024 * 1024;
 
+type Candidate = Omit<SearchHit, "resultNo">;
+
 // Include a per-string allowance so many tiny fields also consume the budget.
-function resultCost(hit: SearchHit): number {
+function resultCost(hit: Candidate): number {
   let bytes = 2 * hit.fileName.length;
   for (const fields of [hit.urns, hit.metadata])
     for (const field of fields ?? []) bytes += 32 + 2 * field.length;
   return bytes;
+}
+
+function resultCandidate(
+  origin: ResultOrigin,
+  packet: ReturnType<typeof parseQueryHit>,
+  result: ReturnType<typeof parseQueryHit>["results"][number],
+  reporterHost?: string,
+) {
+  const candidate: Candidate = {
+    ...origin,
+    remoteHost: packet.ip,
+    remotePort: packet.port,
+    speedKBps: packet.speedKBps,
+    fileIndex: result.fileIndex,
+    fileName: result.fileName,
+    fileSize: result.fileSize,
+    serventIdHex: packet.serventIdHex,
+    sha1Urn: firstSha1Urn(result.urns),
+    urns: [...result.urns],
+    metadata: [...result.metadata],
+    vendorCode: packet.vendorCode,
+    needsPush: packet.flagPush,
+    busy: packet.flagBusy,
+  };
+  if (!isRoutableIpv4(packet.ip)) {
+    if (isAllowedPeerReferral(packet.ip, reporterHost))
+      candidate.localReferral = true;
+    else candidate.needsPush = true;
+  }
+  return candidate;
 }
 
 /** Stores numbered search results and emits result events. */
@@ -33,52 +65,50 @@ export class SearchResults {
   constructor(
     private readonly emit: GnutellaEventListener,
     private readonly allocateResultNo: () => number,
+    private readonly accept?: (
+      hit: Candidate,
+    ) => boolean | Promise<boolean>,
+    private readonly active: () => boolean = () => true,
   ) {}
 
   /** Number incoming hits, retain them, and emit events. */
-  ingest(
+  async ingest(
     origin: ResultOrigin,
     packet: ReturnType<typeof parseQueryHit>,
     reporterHost?: string,
-  ): void {
+  ): Promise<void> {
     for (const result of packet.results) {
-      const hit: SearchHit = {
-        resultNo: this.allocateResultNo(),
-        ...origin,
-        remoteHost: packet.ip,
-        remotePort: packet.port,
-        speedKBps: packet.speedKBps,
-        fileIndex: result.fileIndex,
-        fileName: result.fileName,
-        fileSize: result.fileSize,
-        serventIdHex: packet.serventIdHex,
-        sha1Urn: firstSha1Urn(result.urns),
-        urns: [...result.urns],
-        metadata: [...result.metadata],
-        vendorCode: packet.vendorCode,
-        needsPush: packet.flagPush,
-        busy: packet.flagBusy,
-      };
-      if (!isRoutableIpv4(packet.ip)) {
-        if (isAllowedPeerReferral(packet.ip, reporterHost))
-          hit.localReferral = true;
-        else hit.needsPush = true;
-      }
-      const bytes = resultCost(hit);
+      if (!this.active()) break;
+      const candidate = resultCandidate(
+        origin,
+        packet,
+        result,
+        reporterHost,
+      );
+      const bytes = resultCost(candidate);
       if (bytes > MAX_RESULT_TEXT_BYTES) continue;
-      this.results.push(hit);
-      this.retainedBytes += bytes;
-      if (
-        this.results.length > 1024 ||
-        this.retainedBytes > MAX_RESULT_TEXT_BYTES
-      )
-        this.prune();
-      this.emit({
-        type: "QUERY_RESULT",
-        at: ts(),
-        hit: structuredClone(hit),
-      });
+      const accepted = this.accept?.(candidate) ?? true;
+      if (!(accepted instanceof Promise ? await accepted : accepted))
+        continue;
+      if (!this.active()) break;
+      this.retain(candidate, bytes);
     }
+  }
+
+  private retain(candidate: Candidate, bytes: number) {
+    const hit = { ...candidate, resultNo: this.allocateResultNo() };
+    this.results.push(hit);
+    this.retainedBytes += bytes;
+    if (
+      this.results.length > 1024 ||
+      this.retainedBytes > MAX_RESULT_TEXT_BYTES
+    )
+      this.prune();
+    this.emit({
+      type: "QUERY_RESULT",
+      at: ts(),
+      hit: structuredClone(hit),
+    });
   }
 
   /** Count retained results without copying them. */

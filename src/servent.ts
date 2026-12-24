@@ -11,6 +11,9 @@ import {
   connectBootstrapPeers,
   reportSelfToGWebCaches,
 } from "./gwebcache_client";
+import { EventBus } from "./middleware/events";
+import { Pipeline } from "./middleware/pipeline";
+import type { Middleware, MiddlewareHook } from "./middleware/types";
 import { discoverGateways } from "./nat/gateway";
 import { NatService } from "./nat/service";
 import { MessageRouter } from "./routing/router";
@@ -56,13 +59,9 @@ export class GnutellaServent {
   protected readonly connections: PeerConnections;
   protected readonly shareLibrary: ShareLibrary;
   protected readonly router: MessageRouter;
-  protected readonly search = new SearchService({
-    emit: (event) => this.emitEvent(event),
-    now: () => this.now(),
-    sendQuery: (...args) => this.router.sendQuery(...args),
-    browse: (...args) => this.transfers.browsePeer(...args),
-    releaseQuery: (id) => this.router.queryRoutes.delete(id),
-  });
+  private readonly events = new EventBus();
+  private readonly pipeline: Pipeline;
+  protected readonly search: SearchService;
   protected readonly downloadManager: DownloadManager;
   protected readonly transfers: TransferService;
   private readonly autoMode = new AutoMode();
@@ -70,7 +69,6 @@ export class GnutellaServent {
   private timers: NodeJS.Timeout[] = [];
   private startedAtMs: number;
   private stopped = false;
-  private listeners = new Set<GnutellaEventListener>();
   protected readonly discovery: PeerDiscovery;
   protected readonly localAddress = new LocalAddress(() => this.config());
 
@@ -89,6 +87,20 @@ export class GnutellaServent {
     );
     this.doc.config = this.configuration.persistedConfig();
     this.collaborators = buildCollaborators(options.collaborators);
+    this.pipeline = new Pipeline(
+      (event) => this.emitEvent(event),
+      this.collaborators.scheduler,
+      options.middleware,
+      options.queryModeration,
+    );
+    this.search = new SearchService({
+      pipeline: this.pipeline,
+      emit: (event) => this.emitEvent(event),
+      now: () => this.now(),
+      sendQuery: (...args) => this.router.sendQuery(...args),
+      browse: (...args) => this.transfers.browsePeer(...args),
+      releaseQuery: (id) => this.router.queryRoutes.delete(id),
+    });
     this.nat = new NatService({
       discover: this.collaborators.nat.discover,
       scheduler: this.collaborators.scheduler,
@@ -178,6 +190,10 @@ export class GnutellaServent {
       this.doc.state.peers,
     );
     this.shareLibrary = new ShareLibrary({
+      include: ({ rel, size, mtimeMs }) =>
+        this.pipeline.allow("share.index", {
+          file: { name: path.posix.basename(rel), rel, size, mtimeMs },
+        }),
       paths: () => this.config(),
       onCatalog: (shares) =>
         this.router.qrpTable.rebuildFromShares(shares),
@@ -200,6 +216,7 @@ export class GnutellaServent {
     this.startedAtMs = this.collaborators.clock.now();
     this.serventId = fromHex16(doc.state.serventIdHex);
     this.router = new MessageRouter({
+      pipeline: this.pipeline,
       config: () => this.config(),
       now: () => this.now(),
       sleep: (ms) => this.sleep(ms),
@@ -226,6 +243,8 @@ export class GnutellaServent {
       connections: this.connections,
     });
     this.downloadManager = new DownloadManager({
+      pipeline: this.pipeline,
+      reviewTimeoutMs: options.downloadReviewTimeoutMs,
       config: () => this.config(),
       now: () => this.now(),
       schedule: (delay, callback) =>
@@ -236,7 +255,7 @@ export class GnutellaServent {
         this.emitMaintenanceError("DOWNLOAD_MANAGER", error),
       transfers: this.transfers,
     });
-    if (options.onEvent) this.listeners.add(options.onEvent);
+    if (options.onEvent) this.subscribe(options.onEvent);
   }
 
   /** Load shares, listen, and start background maintenance. */
@@ -287,6 +306,7 @@ export class GnutellaServent {
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
+    this.pipeline.pending.stop();
     this.shareLibrary.dispose();
     this.clearTimers();
     await this.nat.stop();
@@ -343,8 +363,28 @@ export class GnutellaServent {
 
   /** Register an event listener and return its unsubscribe action. */
   subscribe(listener: GnutellaEventListener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.events.subscribe(listener);
+  }
+
+  /** Observe one event type. Returns an unsubscribe action. */
+  on<T extends GnutellaEvent["type"]>(
+    type: T,
+    listener: (event: Extract<GnutellaEvent, { type: T }>) => void,
+  ): () => void {
+    return this.events.on(type, listener);
+  }
+
+  /**
+   * Register a policy in order and return a function that removes it.
+   * Return next() to continue after this handler finishes, or return
+   * ctx.drop(reason) to stop. All handlers may return promises.
+   */
+  use<H extends MiddlewareHook>(
+    hook: H,
+    handler: Middleware<H>,
+    options: { id?: string } = {},
+  ): () => void {
+    return this.pipeline.use(hook, handler, options.id);
   }
 
   /** Summarize peer, share, result, and discovery counts. */
@@ -424,9 +464,17 @@ export class GnutellaServent {
     return this.router.sendPing(ttl);
   }
 
-  /** Originate a text or URN query and track its replies. */
+  /** Synchronous searches only. Use sendQueryAsync when outgoing handlers may return promises. */
   sendQuery(search: string, ttl?: number): SearchSession | undefined {
     return this.search.query(search, ttl);
+  }
+
+  /** Wait for outgoing middleware before returning the search session. */
+  sendQueryAsync(
+    search: string,
+    ttl?: number,
+  ): Promise<SearchSession | undefined> {
+    return this.search.queryAsync(search, ttl);
   }
 
   /** Fetch a peer's shared-file listing into a separate search session. */
@@ -499,7 +547,7 @@ export class GnutellaServent {
   }
 
   private emitEvent(event: GnutellaEvent): void {
-    for (const listener of this.listeners) listener(event);
+    this.events.emit(event);
   }
 
   protected emitMaintenanceError(

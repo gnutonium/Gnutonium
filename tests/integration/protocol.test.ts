@@ -296,6 +296,50 @@ async function withFakeMesh<T>(
 }
 
 describe("Integration suite (0.6)", () => {
+  test("a pending moderation decision only affects its own query", async () => {
+    await withMesh(async ({ nodes: { A, B, C } }) => {
+      let release!: () => void;
+      const decision = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      B.node.use("query.incoming", async (ctx, next) => {
+        if (ctx.query.search !== "mesh-common") return next();
+        await decision;
+        return ctx.drop("declined");
+      });
+      const blocked = A.node.sendQuery("mesh-common", 2)!.id;
+      const allowed = A.node.sendQuery("push-only", 2)!.id;
+      await waitFor(
+        () => newResults(A, allowed).length === 1,
+        "an independent relayed result",
+      );
+      release();
+      await waitFor(
+        () => eventsOfType(B, "QUERY_DROPPED").length === 1,
+        "moderation",
+      );
+      expect(newResults(A, blocked)).toEqual([]);
+      expect(B.node.router.queryRoutes.has(blocked)).toBe(false);
+      expect(
+        eventsOfType(C, "QUERY_RECEIVED").map((e) => e.descriptorIdHex),
+      ).not.toContain(blocked);
+      A.node.use("search.result", async (ctx, next) => {
+        await Bun.sleep(1);
+        if (
+          ctx.kind === "browse" &&
+          ctx.hit.fileName === "mesh-common-b.txt"
+        )
+          return ctx.drop("filtered");
+        next();
+      });
+      const browse = await A.node.browsePeer(`127.0.0.1:${B.listenPort}`);
+      expect(newResults(A, browse.id).map((hit) => hit.fileName)).toEqual([
+        "resume-b.bin",
+      ]);
+      expect(eventsOfType(A, "SEARCH_RESULT_FILTERED")).toHaveLength(1);
+    });
+  });
+
   test("startup probes stay per connection and keepalives return one local pong", async () => {
     await withMesh(async ({ nodes: { A, B, C } }) => {
       for (const current of [A, B, C]) {

@@ -2,7 +2,7 @@ import type { PeerConnection as Peer } from "../connections/types";
 import { LOCAL_ROUTE, TYPE } from "../const";
 import { splitQuerySearch } from "../search/query";
 import { ts } from "../shared";
-import { encodeQuery } from "../wire/codec";
+import { encodeQuery, parseQuery } from "../wire/codec";
 import { parseMagnetUri } from "../wire/magnet";
 import type { MessageRouter } from "./router";
 
@@ -51,7 +51,8 @@ export function sendQuery(
   descriptorId: Buffer,
   search: string,
   ttl = router.config().defaultQueryTtl,
-): boolean {
+  active: () => boolean = () => true,
+): boolean | Promise<boolean> {
   if (!router.deps.transport.peers.size) {
     router.deps.emit({
       type: "QUERY_SKIPPED",
@@ -62,29 +63,38 @@ export function sendQuery(
   }
 
   const hex = descriptorId.toString("hex");
-  router.markSeen(TYPE.QUERY, hex);
-  router.queryRoutes.set(hex, LOCAL_ROUTE);
   const query = splitOutgoingQuery(search);
   const payload = encodeQuery(query.search, {
     ggepHAllowed: !!router.config().enableGgep,
     maxHits: Math.min(0x1ff, router.config().maxResultsPerQuery),
     urns: query.urns,
   });
-  router.broadcastQuery(
-    descriptorId,
-    Math.min(router.config().maxTtl, ttl),
-    0,
-    payload,
-    search,
-  );
-  router.deps.emit({
-    type: "QUERY_SENT",
-    at: ts(),
+  const lifetime = Math.min(router.config().maxTtl, ttl);
+  const transmit = () => {
+    if (!active() || !router.deps.transport.peers.size) return false;
+    router.markSeen(TYPE.QUERY, hex);
+    router.queryRoutes.set(hex, LOCAL_ROUTE);
+    router.broadcastQuery(descriptorId, lifetime, 0, payload, search);
+    router.deps.emit({
+      type: "QUERY_SENT",
+      at: ts(),
+      descriptorIdHex: hex,
+      ttl: lifetime,
+      search,
+    });
+    return true;
+  };
+  const pipeline = router.deps.pipeline;
+  if (!pipeline?.has("query.outgoing")) return transmit();
+  const { rawExtensions, ...parsed } = parseQuery(payload);
+  const decision = pipeline.allow("query.outgoing", {
     descriptorIdHex: hex,
-    ttl,
-    search,
+    query: parsed,
+    ttl: lifetime,
   });
-  return true;
+  if (decision instanceof Promise)
+    return decision.then((allowed) => allowed && transmit());
+  return decision && transmit();
 }
 type OutgoingQueryParts = {
   search: string;

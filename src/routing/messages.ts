@@ -1,16 +1,19 @@
 import { descriptorTypeName } from "../connections/transport";
 import type { PeerConnection as Peer } from "../connections/types";
 import { TYPE } from "../const";
+import type { Pipeline } from "../middleware/pipeline";
 import { ts } from "../shared";
 import type { QueryDescriptor, Route } from "../types";
 import {
+  decodeQueryHit,
   encodeBye,
   encodeQueryHit,
   parseBye,
   parsePush,
   parseQuery,
-  parseQueryHit,
+  selectQueryHitRecords,
 } from "../wire/codec";
+import { firstSha1Urn } from "../wire/content_urn";
 import type { DescriptorHeader } from "../wire/types";
 import {
   forwardedDescriptorLifetime,
@@ -20,7 +23,10 @@ import {
   shouldMarkDescriptorSeen,
   shouldSuppressDescriptor,
 } from "./descriptors";
-import type { DescriptorLifetime } from "./descriptors/types";
+import type {
+  DescriptorLifetime,
+  ResponseRouteDecision,
+} from "./descriptors/types";
 import { splitSearchTerms } from "./qrp";
 import { routeQueryToPeers } from "./queries";
 import type { MessageRouter } from "./router";
@@ -88,10 +94,11 @@ export function onQueryDescriptor(
 ): void {
   const q = parseQuery(payload);
   const normalized = router.normalizeQueryLifetime(hdr.ttl, hdr.hops);
+  const peerInfo = router.deps.transport.peerInfo(peer);
   router.deps.emit({
     type: "QUERY_RECEIVED",
     at: ts(),
-    peer: router.deps.transport.peerInfo(peer),
+    peer: peerInfo,
     descriptorIdHex: hdr.descriptorIdHex,
     ttl: normalized?.ttl ?? hdr.ttl,
     hops: hdr.hops,
@@ -102,12 +109,62 @@ export function onQueryDescriptor(
   hdr.ttl = normalized.ttl;
   hdr.hops = normalized.hops;
   if (router.shouldIgnoreQuery(hdr, q)) return;
-  router.queryRoutes.set(hdr.descriptorIdHex, {
-    peerKey: peer.key,
-    ts: router.now(),
-  });
-  router.respondQueryHit(peer, hdr, q);
-  if (!router.deps.transport.shouldRelayQueries()) return;
+  const { pipeline, transport } = router.deps;
+  if (!pipeline?.has("query.incoming")) {
+    participate(router, peer, hdr, payload, q, true, true);
+    return;
+  }
+  const { rawExtensions, ...query } = q;
+  const input = {
+    descriptorIdHex: hdr.descriptorIdHex,
+    query,
+    peer: peerInfo,
+    ttl: hdr.ttl,
+    hops: hdr.hops,
+  };
+  // Do not pin the socket's entire receive buffer across an async decision.
+  const frame = Buffer.from(payload);
+  const header = { ...hdr, descriptorId: Buffer.from(hdr.descriptorId) };
+  void pipeline
+    .incoming(input, ({ respond, relay }) => {
+      if (peer.closingAfterBye || transport.peers.get(peer.key) !== peer)
+        return;
+      participate(
+        router,
+        peer,
+        header,
+        frame,
+        parseQuery(frame),
+        respond,
+        relay,
+      );
+    })
+    .catch((error: unknown) => delayedError(peer, error));
+}
+
+// Delayed writes are outside the socket reader's synchronous error handler.
+function delayedError(peer: Peer, error: unknown) {
+  peer.socket.destroy(
+    error instanceof Error ? error : new Error(String(error)),
+  );
+}
+
+function participate(
+  router: MessageRouter,
+  peer: Peer,
+  hdr: RoutedDescriptor,
+  payload: Buffer,
+  q: QueryDescriptor,
+  respond: boolean,
+  relay: boolean,
+): void {
+  if (relay)
+    router.queryRoutes.set(hdr.descriptorIdHex, {
+      peerKey: peer.key,
+      ts: router.now(),
+    });
+  if (respond) router.respondQueryHit(peer, hdr, q);
+  if (!relay || !router.deps.transport.shouldRelayQueries()) return;
   routeQueryToPeers(
     router,
     hdr.descriptorId,
@@ -119,7 +176,9 @@ export function onQueryDescriptor(
   );
 }
 
-/** Remember the push route and deliver or forward hits. */
+type HitRoute = Exclude<ResponseRouteDecision, { kind: "drop" }>;
+
+/** Parse synchronously so malformed frames still reach the socket reader's guards. */
 export function onQueryHit(
   router: MessageRouter,
   peer: Peer,
@@ -131,13 +190,88 @@ export function onQueryHit(
     { nodeMode: router.deps.transport.nodeMode() },
   );
   if (decision.kind === "drop") return;
-  const qh = parseQueryHit(payload);
+  const pipeline = router.deps.pipeline;
+  const relay =
+    decision.kind === "forward" && pipeline?.has("queryHit.relayResult")
+      ? { pipeline, boundaries: new Array<number>() }
+      : undefined;
+  if (pipeline?.reviewsHits()) {
+    payload = Buffer.from(payload);
+    hdr = { ...hdr, descriptorId: Buffer.from(hdr.descriptorId) };
+  }
+  const qh = decodeQueryHit(payload, relay?.boundaries);
+  const hit = { router, peer, hdr, payload, decision, qh };
+  void deliverHit(hit, relay).catch((error: unknown) =>
+    delayedError(peer, error),
+  );
+}
+
+type Hit = {
+  router: MessageRouter;
+  peer: Peer;
+  hdr: RoutedDescriptor;
+  payload: Buffer;
+  decision: HitRoute;
+  qh: ReturnType<typeof decodeQueryHit>;
+};
+
+function currentRoute({ router, peer, hdr, decision }: Hit) {
+  const id = hdr.descriptorIdHex;
+  const { transport } = router.deps;
+  if (peer.closingAfterBye || transport.peers.get(peer.key) !== peer)
+    return false;
+  const route = responseRouteDecision(router.queryRoutes.get(id), {
+    nodeMode: transport.nodeMode(),
+  });
+  if (decision.kind === "local") return route.kind === "local";
+  return route.kind === "forward" && route.route === decision.route;
+}
+
+/** Apply packet policy first, then any per-file forwarding restrictions. */
+async function deliverHit(
+  hit: Hit,
+  relay?: { pipeline: Pipeline; boundaries: number[] },
+) {
+  const { router, peer, hdr, qh, decision } = hit;
+  const allowed = router.allowHit(peer, hdr, qh, decision.kind);
+  if (allowed instanceof Promise) {
+    if (!(await allowed) || !currentRoute(hit)) return;
+  } else if (!allowed) return;
+  if (!relay) return routeHit(hit);
+  return filterRelay(hit, relay.pipeline, relay.boundaries);
+}
+
+async function filterRelay(
+  hit: Hit,
+  pipeline: Pipeline,
+  boundaries: number[],
+) {
+  const { router, peer, hdr, qh } = hit;
+  const info = router.deps.transport.peerInfo(peer);
+  const keep: boolean[] = [];
+  for (const { rawExtension, ...record } of qh.results) {
+    const accepted = pipeline.allow("queryHit.relayResult", {
+      descriptorIdHex: hdr.descriptorIdHex,
+      peer: info,
+      serventIdHex: qh.serventIdHex,
+      hit: { ...record, sha1Urn: firstSha1Urn(record.urns) },
+    });
+    if (accepted instanceof Promise) {
+      keep.push(await accepted);
+      if (!currentRoute(hit)) return;
+    } else keep.push(accepted);
+  }
+  const payload = selectQueryHitRecords(hit.payload, boundaries, keep);
+  if (payload) return routeHit({ ...hit, payload });
+}
+
+function routeHit({ router, peer, hdr, payload, decision, qh }: Hit) {
   router.pushRoutes.set(qh.serventIdHex, {
     peerKey: peer.key,
     ts: router.now(),
   });
   if (decision.kind === "local") {
-    router.deps.search.ingest(
+    return router.deps.search.ingest(
       {
         queryIdHex: hdr.descriptorIdHex,
         queryHops: hdr.hops,
@@ -146,7 +280,6 @@ export function onQueryHit(
       qh,
       peer.socket.remoteAddress,
     );
-    return;
   }
   router.forwardToRoute(
     decision.route,

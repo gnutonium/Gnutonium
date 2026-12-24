@@ -2,8 +2,16 @@ import { expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
+import { HEADER_LEN, TYPE } from "../../src/const";
+import { encodeQuery, parseQueryHit } from "../../src/protocol";
 import type { SearchHit } from "../../src/types";
-import { makeNode, withTempDir } from "../helpers/protocol";
+import {
+  makeHeader,
+  makeNode,
+  makePeer,
+  MockSocket,
+  withTempDir,
+} from "../helpers/protocol";
 
 async function withServer(
   accept: (socket: net.Socket) => void,
@@ -44,6 +52,92 @@ async function request(port: number, target: string): Promise<string> {
     client.on("close", () => resolve(response));
   });
 }
+
+test("a sharing allowlist revokes catalog lookups and hides private files from queries and browsing", async () => {
+  await withTempDir(async (dir) => {
+    const node = makeNode(path.join(dir, "config.json"), {
+      runtimeConfig: { serveUriRes: true },
+    });
+    const root = node.config().downloadsDir;
+    const client = makeNode(path.join(dir, "reader", "config.json"));
+    try {
+      for (const folder of ["Public", "Work"])
+        await fs.mkdir(path.join(root, folder), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "Public", "reference.pdf"),
+        "PUBLIC",
+      );
+      const privatePath = path.join(root, "Work", "finances.pdf");
+      await fs.writeFile(privatePath, "PRIVATE");
+      await node.refreshShares();
+      await node.shareLibrary.shareHashTask;
+      const old = node
+        .getShares()
+        .find((file) => file.name === "finances.pdf")!;
+      expect(old.sha1Urn).toBeDefined();
+      const oldUrls = [
+        `/get/${old.index}/finances.pdf`,
+        `/uri-res/N2R?${old.sha1Urn}`,
+      ];
+      await withServer(
+        (socket) => node.connections.handleProbe(socket),
+        async (port) => {
+          for (const url of oldUrls)
+            expect(await request(port, url)).toContain("PRIVATE");
+
+          node.use(
+            "share.index",
+            async (ctx, next) => {
+              await Bun.sleep(1);
+              if (!ctx.file.rel.startsWith("Public/"))
+                return ctx.drop("Outside public folder");
+              return next();
+            },
+            { id: "public-only" },
+          );
+          await node.refreshShares();
+          await node.shareLibrary.shareHashTask;
+          for (const url of oldUrls)
+            expect(await request(port, url)).toContain("404 Not Found");
+
+          client.use("queryHit.incoming", async (ctx, next) => {
+            await Bun.sleep(1);
+            if (ctx.destination === "browse") next();
+          });
+          const listing = await client.browsePeer(`127.0.0.1:${port}`);
+          expect(
+            client.getResults(listing.id).map((hit) => hit.fileName),
+          ).toEqual(["reference.pdf"]);
+          const peer = makePeer();
+          if (!(peer.socket instanceof MockSocket))
+            throw Error("Expected a mock peer");
+          node.router.handleDescriptor(
+            peer,
+            makeHeader(TYPE.QUERY, 1, 0, 1),
+            encodeQuery("pdf"),
+          );
+          node.router.handleDescriptor(
+            peer,
+            makeHeader(TYPE.QUERY, 1, 0, 2),
+            encodeQuery("", { urns: [old.sha1Urn!] }),
+          );
+          expect(peer.socket.writes).toHaveLength(1);
+          const reply = parseQueryHit(
+            peer.socket.writes[0]!.subarray(HEADER_LEN),
+          );
+          expect(reply.results.map((file) => file.fileName)).toEqual([
+            "reference.pdf",
+          ]);
+          const publicUrl = `/get/${reply.results[0]!.fileIndex}/reference.pdf`;
+          expect(await request(port, publicUrl)).toContain("PUBLIC");
+          expect(await fs.readFile(privatePath, "utf8")).toBe("PRIVATE");
+        },
+      );
+    } finally {
+      await Promise.all([node.stop(), client.stop()]);
+    }
+  });
+});
 
 test("HTTP traversal stays in the catalog and stale symlinks cannot disclose files", async () => {
   await withTempDir(async (dir) => {

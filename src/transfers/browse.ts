@@ -260,12 +260,12 @@ function validateBrowseHostResponse(head: string): Record<string, string> {
   return headers;
 }
 
-function ingestBrowseHostBody(
+async function ingestBrowseHostBody(
   transfers: TransferService,
   target: BrowseTarget,
   body: Buffer,
   browseDescriptorId: Buffer,
-): number {
+): Promise<number> {
   const descriptorIdHex = browseDescriptorId.toString("hex");
   let added = 0;
   for (let offset = 0; offset < body.length;) {
@@ -289,7 +289,7 @@ function ingestBrowseHostBody(
       offset + packetHeader.payloadLength,
     );
     offset += packetHeader.payloadLength;
-    added += transfers.deps.router.ingestBrowse(
+    added += await transfers.deps.router.ingestBrowse(
       target.peer,
       {
         descriptorId: browseDescriptorId,

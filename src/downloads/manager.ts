@@ -2,6 +2,8 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { DATA_DOWNLOADS_STATE_FILENAME } from "../const";
+import type { Hold } from "../middleware/downloads";
+import { reportDrop } from "../middleware/pipeline";
 import {
   ensureDir,
   errMsg,
@@ -16,6 +18,7 @@ import { buildDownloadRecord } from "../transfers/results";
 import type { TransferOptions } from "../transfers/types";
 import type { DownloadRecord, SearchHit } from "../types";
 import type { DownloadDependencies } from "./dependencies";
+import { checkDownload, checkStaging } from "./review";
 import { readDownloadStore, writeDownloadStore } from "./store";
 import type {
   DownloadJob,
@@ -42,6 +45,9 @@ function cloneSource(source: DownloadSource): DownloadSource {
 function cloneJob(job: DownloadJob): DownloadJob {
   return {
     ...job,
+    ...(job.pendingReview
+      ? { pendingReview: { ...job.pendingReview } }
+      : {}),
     urns: [...job.urns],
     sources: job.sources.map((source) => cloneSource(source)),
   };
@@ -156,6 +162,13 @@ export class DownloadManager {
 
   /** Attach the transfer, clock, and storage dependencies. */
   constructor(private readonly deps: DownloadDependencies) {
+    const timeout = deps.reviewTimeoutMs ?? 60000;
+    if (
+      !Number.isSafeInteger(timeout) ||
+      timeout < 1 ||
+      timeout > 2147483647
+    )
+      throw new RangeError("Invalid downloadReviewTimeoutMs");
     this.store = deps.store ?? {
       read: readDownloadStore,
       write: writeDownloadStore,
@@ -377,6 +390,8 @@ export class DownloadManager {
     const resume =
       destOverride &&
       (await this.canResumeInPlace(destPath, hit.fileSize));
+    if (resume && this.deps.pipeline?.has("download.complete"))
+      throw new Error("Download review requires a new destination");
     const incompletePath = resume
       ? destPath
       : path.join(
@@ -491,6 +506,12 @@ export class DownloadManager {
     hostCounts: Map<string, number>,
     nowMs: number,
   ): DownloadSource | undefined {
+    if (job.pendingReview)
+      return (
+        job.sources.find(
+          (source) => source.id === job.pendingReview?.sourceId,
+        ) ?? job.sources[0]
+      );
     return job.sources.find((source) => {
       if (
         source.failuresWithoutProgress >=
@@ -619,16 +640,63 @@ export class DownloadManager {
     try {
       await ensureDir(path.dirname(job.incompletePath));
       startBytes = (await fileSize(job.incompletePath)) ?? 0;
-      const mode = await this.transferFromSource(job, source, signal);
-      if (signal.aborted) return;
+      const mode = await this.transferOrReview(job, source, signal);
+      if (!mode) return;
+      signal.throwIfAborted();
       await this.completeJob(job, source, mode, signal);
     } catch (error) {
-      if (signal.aborted || terminalStatus(job.status)) {
-        if (!signal.aborted) this.deps.onError(error);
-        return;
-      }
+      if (signal.aborted) return;
+      if (terminalStatus(job.status) || job.status === "paused")
+        return this.deps.onError(error);
+      if (job.pendingReview)
+        return this.hold(job, source, {
+          middlewareId: "gnutonium",
+          reason: errMsg(error),
+        });
       await this.failSource(job, source, error, startBytes);
     }
+  }
+
+  private async hold(
+    job: DownloadJob,
+    source: DownloadSource,
+    hold: Hold,
+  ) {
+    job.status = "paused";
+    job.activeSourceId = undefined;
+    job.error = hold.reason;
+    job.updatedAt = ts();
+    await this.save();
+    reportDrop(
+      this.deps.emit,
+      {
+        hook: "download.complete",
+        middlewareId: hold.middlewareId,
+        jobId: job.id,
+        descriptorIdHex: source.queryIdHex,
+      },
+      hold.reason,
+    );
+  }
+
+  private async transferOrReview(
+    job: DownloadJob,
+    source: DownloadSource,
+    signal: AbortSignal,
+  ) {
+    if (job.pendingReview) return job.pendingReview.mode;
+    if (this.deps.pipeline?.has("download.complete")) {
+      const invalid = await checkStaging(
+        job,
+        this.deps.config().downloadsDir,
+      );
+      signal.throwIfAborted();
+      if (invalid) {
+        await this.hold(job, source, invalid);
+        return;
+      }
+    }
+    return this.transferFromSource(job, source, signal);
   }
 
   private transferState(
@@ -695,6 +763,8 @@ export class DownloadManager {
     mode: DownloadTransferMode,
     signal: AbortSignal,
   ): Promise<void> {
+    if (this.deps.pipeline?.has("download.complete"))
+      job.pendingReview = { sourceId: source.id, mode };
     job.status = "verifying";
     job.activeSourceId = undefined;
     job.updatedAt = ts();
@@ -705,6 +775,7 @@ export class DownloadManager {
       const ok = await verifySha1Urn(job.incompletePath, job.sha1Urn);
       signal.throwIfAborted();
       if (!ok) {
+        delete job.pendingReview;
         job.status = "verification_failed";
         job.error = "SHA1 verification failed";
         job.updatedAt = ts();
@@ -719,6 +790,26 @@ export class DownloadManager {
         return;
       }
     }
+    if (job.pendingReview) {
+      const hold = await checkDownload(
+        this.deps,
+        job,
+        source,
+        mode,
+        signal,
+      );
+      signal.throwIfAborted();
+      if (hold) return this.hold(job, source, hold);
+    }
+    await this.releaseJob(job, source, mode, signal);
+  }
+
+  private async releaseJob(
+    job: DownloadJob,
+    source: DownloadSource,
+    mode: DownloadTransferMode,
+    signal: AbortSignal,
+  ): Promise<void> {
     const inPlace =
       path.resolve(job.incompletePath) === path.resolve(job.destPath);
     const finalPath = inPlace
@@ -726,6 +817,7 @@ export class DownloadManager {
       : await this.availableFinalPath(job.destPath);
     signal.throwIfAborted();
     if (!inPlace) await moveFile(job.incompletePath, finalPath);
+    delete job.pendingReview;
     job.destPath = finalPath;
     job.bytesCompleted = (await fileSize(finalPath)) ?? job.fileSize;
     job.status = "complete";
@@ -758,6 +850,7 @@ export class DownloadManager {
     signal.throwIfAborted();
     job.bytesCompleted = actualBytes;
     if (actualBytes === job.fileSize) return false;
+    delete job.pendingReview;
     source.failuresWithoutProgress = this.deps.config().downloadRetryLimit;
     if (path.resolve(job.incompletePath) !== path.resolve(job.destPath)) {
       await fsp.rm(job.incompletePath, { force: true });

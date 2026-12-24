@@ -5,6 +5,16 @@ export type {
   DownloadSource,
   DownloadStatus,
 } from "./downloads";
+export type {
+  LogFields,
+  LogLevel,
+  Middleware,
+  MiddlewareContext,
+  MiddlewareEvent,
+  MiddlewareHook,
+  MiddlewareOptions,
+  QueryModerationOptions,
+} from "./middleware/types";
 export { initialRemoteQrpState, QrpTable } from "./routing/qrp";
 export type { SearchSession } from "./search/types";
 export { GnutellaServent } from "./servent";
